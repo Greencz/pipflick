@@ -10,6 +10,7 @@ using Jellyfin.Server.Implementations.Tests.Item;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Session;
+using MediaBrowser.Controller.Social;
 using MediaBrowser.Controller.SyncPlay;
 using MediaBrowser.Controller.SyncPlay.PlaybackRequests;
 using MediaBrowser.Controller.SyncPlay.Requests;
@@ -32,6 +33,7 @@ public sealed class WatchTogetherManagerTests : SqliteDbTestFixture
     private readonly Mock<ISessionManager> _sessions = new();
     private readonly Mock<IUserManager> _users = new();
     private readonly Mock<ILibraryManager> _library = new();
+    private readonly Mock<IFriends> _friends = new();
 
     private SyncPlayManager _live;
     private WatchTogetherManager _manager;
@@ -49,6 +51,7 @@ public sealed class WatchTogetherManagerTests : SqliteDbTestFixture
         _users.Setup(m => m.GetUsers()).Returns(everyone);
         _users.Setup(m => m.GetUserById(It.IsAny<Guid>())).Returns((Guid id) => everyone.FirstOrDefault(user => user.Id.Equals(id)));
         _sessions.Setup(m => m.Sessions).Returns([]);
+        _friends.Setup(m => m.GetFriendIds(It.IsAny<Guid>())).Returns(everyone.Select(user => user.Id).ToHashSet());
 
         var item = new Mock<BaseItem> { CallBase = true };
         item.Object.Id = _film;
@@ -70,6 +73,16 @@ public sealed class WatchTogetherManagerTests : SqliteDbTestFixture
         Assert.Equal(first.Id, second.Id);
         Assert.NotEqual(first.Id, other.Id);
         Assert.Equal([0, 1, 2], other.Members.Select(member => member.Color));
+    }
+
+    [Fact]
+    public async Task CreateGroup_WithSomebodyWhoIsNotAFriend_LeavesThemOut()
+    {
+        _friends.Setup(m => m.GetFriendIds(_anna.Id)).Returns(new HashSet<Guid> { _ben.Id });
+
+        Assert.Equal(["ben"], _manager.GetPeople(_anna.Id).Select(person => person.Name));
+        var group = await _manager.CreateGroupAsync(_anna.Id, [_ben.Id, _carl.Id]);
+        Assert.Equal(2, group.Members.Count);
     }
 
     [Fact]
@@ -298,7 +311,7 @@ public sealed class WatchTogetherManagerTests : SqliteDbTestFixture
             .Callback((string _, GroupUpdate<PlayQueueUpdate> update, CancellationToken _) => _playlistItemId = update.Data.Playlist.Count > 0 ? update.Data.Playlist[0].PlaylistItemId : Guid.Empty)
             .Returns(Task.CompletedTask);
         var live = new SyncPlayManager(NullLoggerFactory.Instance, _users.Object, _sessions.Object, _library.Object);
-        var manager = new WatchTogetherManager(CreateDbContextFactory(), live, _sessions.Object, _users.Object, _library.Object, NullLogger<WatchTogetherManager>.Instance);
+        var manager = new WatchTogetherManager(CreateDbContextFactory(), live, _sessions.Object, _users.Object, _library.Object, _friends.Object, NullLogger<WatchTogetherManager>.Instance);
         return (live, manager);
     }
 

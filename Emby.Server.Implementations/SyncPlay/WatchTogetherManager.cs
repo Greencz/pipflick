@@ -12,6 +12,7 @@ using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Session;
+using MediaBrowser.Controller.Social;
 using MediaBrowser.Controller.SyncPlay;
 using MediaBrowser.Model.Session;
 using MediaBrowser.Model.SyncPlay;
@@ -54,6 +55,7 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
     private readonly ISessionManager _sessionManager;
     private readonly IUserManager _userManager;
     private readonly ILibraryManager _libraryManager;
+    private readonly IFriends _friends;
     private readonly ILogger<WatchTogetherManager> _logger;
 
     /// <summary>
@@ -64,6 +66,7 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
     /// <param name="sessionManager">The session manager.</param>
     /// <param name="userManager">The user manager.</param>
     /// <param name="libraryManager">The library manager.</param>
+    /// <param name="friends">Who is friends with whom.</param>
     /// <param name="logger">The logger.</param>
     public WatchTogetherManager(
         IDbContextFactory<JellyfinDbContext> dbProvider,
@@ -71,6 +74,7 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
         ISessionManager sessionManager,
         IUserManager userManager,
         ILibraryManager libraryManager,
+        IFriends friends,
         ILogger<WatchTogetherManager> logger)
     {
         _dbProvider = dbProvider;
@@ -78,6 +82,7 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
         _sessionManager = sessionManager;
         _userManager = userManager;
         _libraryManager = libraryManager;
+        _friends = friends;
         _logger = logger;
         _syncPlayManager.WatchGroupChanged += OnWatchGroupChanged;
     }
@@ -102,9 +107,10 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
     /// <inheritdoc />
     public IReadOnlyList<WatchPersonDto> GetPeople(Guid userId)
     {
+        var friends = _friends.GetFriendIds(userId);
         var online = _sessionManager.Sessions.Where(session => session.IsActive).Select(session => session.UserId).ToHashSet();
         return _userManager.GetUsers()
-            .Where(user => !user.Id.Equals(userId) && !user.HasPermission(PermissionKind.IsDisabled) && user.SyncPlayAccess != SyncPlayUserAccessType.None)
+            .Where(user => friends.Contains(user.Id) && !user.HasPermission(PermissionKind.IsDisabled) && user.SyncPlayAccess != SyncPlayUserAccessType.None)
             .Select(user => new WatchPersonDto { Id = user.Id, Name = user.Username, IsOnline = online.Contains(user.Id) })
             .OrderByDescending(person => person.IsOnline)
             .ThenBy(person => person.Name, StringComparer.CurrentCultureIgnoreCase)

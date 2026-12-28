@@ -36,6 +36,7 @@ namespace MediaBrowser.Model.Session
         ActivityLogEntry,
         ScheduledTasksInfo,
         WatchTogether,
+        Social,
 
         // Client -> Server
         ActivityLogEntryStart,

@@ -1,0 +1,228 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Jellyfin.Database.Implementations;
+using Jellyfin.Database.Implementations.Entities;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Session;
+using MediaBrowser.Controller.Social;
+using MediaBrowser.Model.Session;
+using MediaBrowser.Model.Social;
+using Microsoft.EntityFrameworkCore;
+
+namespace Emby.Server.Implementations.Social;
+
+/// <summary>
+/// Keeps the lists people make in the database.
+/// </summary>
+public sealed class SavedLists : ISavedLists, IDisposable
+{
+    private readonly SemaphoreSlim _writeLock = new(1, 1);
+    private readonly IDbContextFactory<JellyfinDbContext> _dbProvider;
+    private readonly IFriends _friends;
+    private readonly IUserManager _userManager;
+    private readonly ILibraryManager _libraryManager;
+    private readonly ISessionManager _sessionManager;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="SavedLists"/> class.
+    /// </summary>
+    /// <param name="dbProvider">The database context factory.</param>
+    /// <param name="friends">Who is friends with whom.</param>
+    /// <param name="userManager">The user manager.</param>
+    /// <param name="libraryManager">The library manager.</param>
+    /// <param name="sessionManager">The session manager.</param>
+    public SavedLists(
+        IDbContextFactory<JellyfinDbContext> dbProvider,
+        IFriends friends,
+        IUserManager userManager,
+        ILibraryManager libraryManager,
+        ISessionManager sessionManager)
+    {
+        _dbProvider = dbProvider;
+        _friends = friends;
+        _userManager = userManager;
+        _libraryManager = libraryManager;
+        _sessionManager = sessionManager;
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<SavedListDto>> GetAsync(Guid userId)
+    {
+        var context = await _dbProvider.CreateDbContextAsync().ConfigureAwait(false);
+        await using (context.ConfigureAwait(false))
+        {
+            var lists = await context.SavedLists
+                .AsNoTracking()
+                .AsSplitQuery()
+                .Include(i => i.Members)
+                .Include(i => i.Items)
+                .Where(i => i.Members.Any(member => member.UserId.Equals(userId)))
+                .ToListAsync()
+                .ConfigureAwait(false);
+            return lists
+                .OrderByDescending(i => i.Items.Select(item => item.DateAdded).Append(i.DateCreated).Max())
+                .Select(i => ToDto(i, userId))
+                .ToList();
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<SavedListDto> CreateAsync(Guid userId, string? name, IReadOnlyCollection<Guid> friendIds)
+    {
+        var list = new SavedList { Id = Guid.NewGuid(), Name = Clean(name), DateCreated = DateTime.UtcNow };
+        list.Members.Add(new SavedListMember { UserId = userId, IsOwner = true });
+        SetPeople(list, userId, friendIds);
+
+        var context = await _dbProvider.CreateDbContextAsync().ConfigureAwait(false);
+        await using (context.ConfigureAwait(false))
+        {
+            context.SavedLists.Add(list);
+            await context.SaveChangesAsync().ConfigureAwait(false);
+        }
+
+        await NotifyAsync(list.Members.Select(i => i.UserId)).ConfigureAwait(false);
+        return ToDto(list, userId);
+    }
+
+    /// <inheritdoc />
+    public Task<bool> UpdateAsync(Guid userId, Guid listId, string? name, IReadOnlyCollection<Guid> friendIds)
+        => ChangeAsync(userId, listId, (_, list, me) =>
+        {
+            if (!me.IsOwner)
+            {
+                return false;
+            }
+
+            list.Name = Clean(name);
+            SetPeople(list, userId, friendIds);
+            return true;
+        });
+
+    /// <inheritdoc />
+    public Task<bool> DeleteAsync(Guid userId, Guid listId)
+        => ChangeAsync(userId, listId, (context, list, me) =>
+        {
+            if (me.IsOwner)
+            {
+                context.SavedLists.Remove(list);
+            }
+            else
+            {
+                list.Members.Remove(me);
+            }
+
+            return true;
+        });
+
+    /// <inheritdoc />
+    public async Task<bool> AddItemAsync(Guid userId, Guid listId, Guid itemId)
+    {
+        if (_libraryManager.GetItemById<BaseItem>(itemId, userId) is null)
+        {
+            return false;
+        }
+
+        return await ChangeAsync(userId, listId, (_, list, _) =>
+        {
+            if (list.Items.All(i => !i.ItemId.Equals(itemId)))
+            {
+                list.Items.Add(new SavedListItem { ListId = listId, ItemId = itemId, AddedBy = userId, DateAdded = DateTime.UtcNow });
+            }
+
+            return true;
+        }).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public Task<bool> RemoveItemAsync(Guid userId, Guid listId, Guid itemId)
+        => ChangeAsync(userId, listId, (_, list, _) =>
+        {
+            if (list.Items.FirstOrDefault(i => i.ItemId.Equals(itemId)) is { } item)
+            {
+                list.Items.Remove(item);
+            }
+
+            return true;
+        });
+
+    /// <inheritdoc />
+    public void Dispose() => _writeLock.Dispose();
+
+    private static string? Clean(string? name) => string.IsNullOrWhiteSpace(name) ? null : name.Trim();
+
+    /// <summary>
+    /// Only friends can be added, but those who are in it already can stay.
+    /// </summary>
+    private void SetPeople(SavedList list, Guid userId, IReadOnlyCollection<Guid> friendIds)
+    {
+        foreach (var member in list.Members.Where(i => !i.IsOwner && !friendIds.Contains(i.UserId)).ToList())
+        {
+            list.Members.Remove(member);
+        }
+
+        var friends = _friends.GetFriendIds(userId);
+        foreach (var friend in friendIds.Distinct().Where(i => friends.Contains(i) && list.Members.All(member => !member.UserId.Equals(i))).ToList())
+        {
+            list.Members.Add(new SavedListMember { ListId = list.Id, UserId = friend });
+        }
+    }
+
+    private async Task<bool> ChangeAsync(Guid userId, Guid listId, Func<JellyfinDbContext, SavedList, SavedListMember, bool> change)
+    {
+        List<Guid> people;
+        await _writeLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var context = await _dbProvider.CreateDbContextAsync().ConfigureAwait(false);
+            await using (context.ConfigureAwait(false))
+            {
+                var list = await context.SavedLists
+                    .AsSplitQuery()
+                    .Include(i => i.Members)
+                    .Include(i => i.Items)
+                    .FirstOrDefaultAsync(i => i.Id.Equals(listId))
+                    .ConfigureAwait(false);
+                if (list?.Members.FirstOrDefault(i => i.UserId.Equals(userId)) is not { } me)
+                {
+                    return false;
+                }
+
+                // Those who are taken out have to notice as well
+                people = list.Members.Select(i => i.UserId).ToList();
+                if (!change(context, list, me))
+                {
+                    return false;
+                }
+
+                people.AddRange(list.Members.Select(i => i.UserId));
+                await context.SaveChangesAsync().ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+
+        await NotifyAsync(people).ConfigureAwait(false);
+        return true;
+    }
+
+    private SavedListDto ToDto(SavedList list, Guid userId)
+        => new(
+            list.Id,
+            list.Name,
+            list.Members.Any(i => i.IsOwner && i.UserId.Equals(userId)),
+            list.Members
+                .Select(i => new SavedListMemberDto(i.UserId, _userManager.GetUserById(i.UserId)?.Username ?? string.Empty, i.IsOwner))
+                .OrderByDescending(i => i.IsOwner)
+                .ThenBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase)
+                .ToList(),
+            list.Items.OrderByDescending(i => i.DateAdded).Select(i => i.ItemId).ToList());
+
+    private Task NotifyAsync(IEnumerable<Guid> userIds)
+        => _sessionManager.SendMessageToUserSessions(userIds.Distinct().ToList(), SessionMessageType.Social, new SocialUpdate(SocialPart.Lists), CancellationToken.None);
+}

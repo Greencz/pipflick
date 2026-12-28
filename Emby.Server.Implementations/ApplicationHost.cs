@@ -36,6 +36,7 @@ using Emby.Server.Implementations.QuickConnect;
 using Emby.Server.Implementations.ScheduledTasks;
 using Emby.Server.Implementations.Serialization;
 using Emby.Server.Implementations.Session;
+using Emby.Server.Implementations.Social;
 using Emby.Server.Implementations.Subtitles;
 using Emby.Server.Implementations.SyncPlay;
 using Emby.Server.Implementations.TV;
@@ -82,6 +83,7 @@ using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.QuickConnect;
 using MediaBrowser.Controller.Resolvers;
 using MediaBrowser.Controller.Session;
+using MediaBrowser.Controller.Social;
 using MediaBrowser.Controller.Sorting;
 using MediaBrowser.Controller.Subtitles;
 using MediaBrowser.Controller.SyncPlay;
@@ -620,6 +622,8 @@ namespace Emby.Server.Implementations
             serviceCollection.AddSingleton<WatchTogetherManager>();
             serviceCollection.AddSingleton<IWatchTogetherManager>(services => services.GetRequiredService<WatchTogetherManager>());
 
+            serviceCollection.AddSingleton<IFriends, Friends>();
+            serviceCollection.AddSingleton<ISavedLists, SavedLists>();
             serviceCollection.AddSingleton<IConnectedApps, ConnectedAppsManager>();
             serviceCollection.AddSingleton<ISubtitleFinder, BazarrSubtitleFinder>();
             serviceCollection.AddSingleton<ISubtitleTimings, SubtitleTimings>();

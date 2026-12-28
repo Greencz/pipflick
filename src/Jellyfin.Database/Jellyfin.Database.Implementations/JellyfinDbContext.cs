@@ -124,6 +124,16 @@ public class JellyfinDbContext(DbContextOptions<JellyfinDbContext> options, ILog
     public DbSet<SubtitleFitEntry> SubtitleFits => Set<SubtitleFitEntry>();
 
     /// <summary>
+    /// Gets the <see cref="DbSet{TEntity}"/> containing who is friends with whom.
+    /// </summary>
+    public DbSet<Friendship> Friendships => Set<Friendship>();
+
+    /// <summary>
+    /// Gets the <see cref="DbSet{TEntity}"/> containing the lists people made.
+    /// </summary>
+    public DbSet<SavedList> SavedLists => Set<SavedList>();
+
+    /// <summary>
     /// Gets the <see cref="DbSet{TEntity}"/> containing the user data.
     /// </summary>
     public DbSet<UserData> UserData => Set<UserData>();
