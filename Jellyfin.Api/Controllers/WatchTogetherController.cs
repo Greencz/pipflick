@@ -130,6 +130,48 @@ public class WatchTogetherController : BaseJellyfinApiController
         => Answer(await _watchTogetherManager.LeaveAsync(User.GetUserId(), groupId).ConfigureAwait(false));
 
     /// <summary>
+    /// Gets the chat of a group.
+    /// </summary>
+    /// <param name="groupId">The id of the group.</param>
+    /// <param name="beforeId">Only messages older than this one.</param>
+    /// <param name="limit">How many messages at most.</param>
+    /// <response code="200">Messages returned.</response>
+    /// <response code="404">You are not in such a group.</response>
+    /// <returns>The messages, oldest first.</returns>
+    [HttpGet("Groups/{groupId}/Messages")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<IEnumerable<WatchMessageDto>>> GetWatchMessages([FromRoute, Required] Guid groupId, [FromQuery] long? beforeId, [FromQuery] int limit = 50)
+        => await _watchTogetherManager.GetMessagesAsync(User.GetUserId(), groupId, beforeId, limit).ConfigureAwait(false) is { } messages
+            ? Ok(messages.AsEnumerable())
+            : NotFound();
+
+    /// <summary>
+    /// Writes in the chat of a group.
+    /// </summary>
+    /// <param name="groupId">The id of the group.</param>
+    /// <param name="request">The message.</param>
+    /// <response code="200">Message sent.</response>
+    /// <response code="400">There is nothing in the message.</response>
+    /// <response code="404">You are not in such a group.</response>
+    /// <returns>The message as the others see it.</returns>
+    [HttpPost("Groups/{groupId}/Messages")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<WatchMessageDto>> SendWatchMessage([FromRoute, Required] Guid groupId, [FromBody, Required] WatchTogetherMessageDto request)
+    {
+        if (string.IsNullOrWhiteSpace(request.Text))
+        {
+            return BadRequest();
+        }
+
+        return await _watchTogetherManager.SendMessageAsync(User.GetUserId(), groupId, request.Text).ConfigureAwait(false) is { } message
+            ? message
+            : NotFound();
+    }
+
+    /// <summary>
     /// Tells the others who are watching where this device is in the film.
     /// </summary>
     /// <param name="request">Where it is.</param>

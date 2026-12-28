@@ -71,6 +71,25 @@ public interface IWatchTogetherManager
     Task<bool> LeaveAsync(Guid userId, Guid groupId);
 
     /// <summary>
+    /// Gets the chat of a group.
+    /// </summary>
+    /// <param name="userId">The id of the user.</param>
+    /// <param name="groupId">The id of the group.</param>
+    /// <param name="beforeId">Only older messages than this one, or null for the latest.</param>
+    /// <param name="limit">How many messages at most.</param>
+    /// <returns>The messages, oldest first, or null when the user is not in the group.</returns>
+    Task<IReadOnlyList<WatchMessageDto>?> GetMessagesAsync(Guid userId, Guid groupId, long? beforeId, int limit);
+
+    /// <summary>
+    /// Writes in the chat of a group.
+    /// </summary>
+    /// <param name="userId">The id of the user.</param>
+    /// <param name="groupId">The id of the group.</param>
+    /// <param name="text">The text.</param>
+    /// <returns>The message, or null when the user is not in the group.</returns>
+    Task<WatchMessageDto?> SendMessageAsync(Guid userId, Guid groupId, string text);
+
+    /// <summary>
     /// Tells the others who are watching where a device is, and what holds it up.
     /// </summary>
     /// <param name="session">The session of the device.</param>

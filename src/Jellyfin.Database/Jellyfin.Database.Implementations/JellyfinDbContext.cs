@@ -104,6 +104,11 @@ public class JellyfinDbContext(DbContextOptions<JellyfinDbContext> options, ILog
     public DbSet<WatchGroupMember> WatchGroupMembers => Set<WatchGroupMember>();
 
     /// <summary>
+    /// Gets the <see cref="DbSet{TEntity}"/> containing the chat messages of the groups.
+    /// </summary>
+    public DbSet<WatchGroupMessage> WatchGroupMessages => Set<WatchGroupMessage>();
+
+    /// <summary>
     /// Gets the <see cref="DbSet{TEntity}"/> containing what people watched.
     /// </summary>
     public DbSet<PlaybackHistory> PlaybackHistory => Set<PlaybackHistory>();

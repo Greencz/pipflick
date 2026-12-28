@@ -3,8 +3,9 @@ using System;
 namespace MediaBrowser.Model.SyncPlay;
 
 /// <summary>
-/// Tells a client that one of its groups changed, so it can ask for the new state, or where somebody is in the film.
+/// Tells a client that one of its groups changed, so it can ask for the new state, where somebody is in the film, or what somebody wrote.
 /// </summary>
 /// <param name="GroupId">The id of the group.</param>
-/// <param name="Status">Where a device is, or null when the group itself changed.</param>
-public record WatchTogetherUpdate(Guid GroupId, WatchStatusDto? Status = null);
+/// <param name="Status">Where a device is, or null when this is about something else.</param>
+/// <param name="Message">A new chat message, or null when this is about something else.</param>
+public record WatchTogetherUpdate(Guid GroupId, WatchStatusDto? Status = null, WatchMessageDto? Message = null);

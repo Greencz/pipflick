@@ -205,6 +205,44 @@ public sealed class WatchTogetherManagerTests : SqliteDbTestFixture
     }
 
     [Fact]
+    public async Task Chat_IsForMembersAndGoesWithTheGroup()
+    {
+        var group = await _manager.CreateGroupAsync(_anna.Id, [_ben.Id]);
+        var told = new List<(List<Guid> Users, WatchTogetherUpdate Update)>();
+        _sessions
+            .Setup(m => m.SendMessageToUserSessions(It.IsAny<List<Guid>>(), SessionMessageType.WatchTogether, It.IsAny<WatchTogetherUpdate>(), It.IsAny<CancellationToken>()))
+            .Callback((List<Guid> users, SessionMessageType _, WatchTogetherUpdate update, CancellationToken _) => told.Add((users, update)))
+            .Returns(Task.CompletedTask);
+
+        // An invitation is not enough to read along
+        Assert.Null(await _manager.GetMessagesAsync(_ben.Id, group.Id, null, 50));
+        Assert.Null(await _manager.SendMessageAsync(_ben.Id, group.Id, "hello"));
+
+        await _manager.ConnectAsync(Session(_ben), group.Id);
+        told.Clear();
+        var first = await _manager.SendMessageAsync(_anna.Id, group.Id, " <b>first</b> ");
+        await _manager.SendMessageAsync(_ben.Id, group.Id, "second");
+        await _manager.SendMessageAsync(_anna.Id, group.Id, "third");
+
+        Assert.Equal("<b>first</b>", first!.Text);
+        Assert.Equal("anna", first.Name);
+        var (receivers, update) = told[0];
+        Assert.Equal(new[] { _anna.Id, _ben.Id }.Order(), receivers.Order());
+        Assert.Equal(first, update.Message);
+
+        var latest = await _manager.GetMessagesAsync(_ben.Id, group.Id, null, 2);
+        Assert.Equal(["second", "third"], latest!.Select(message => message.Text));
+        var older = await _manager.GetMessagesAsync(_ben.Id, group.Id, latest![0].Id, 50);
+        Assert.Equal(["<b>first</b>"], older!.Select(message => message.Text));
+
+        await _manager.LeaveAsync(_anna.Id, group.Id);
+        Assert.Null(await _manager.GetMessagesAsync(_anna.Id, group.Id, null, 50));
+        await _manager.LeaveAsync(_ben.Id, group.Id);
+        using var context = CreateDbContext();
+        Assert.Empty(context.WatchGroupMessages);
+    }
+
+    [Fact]
     public async Task Status_ReachesOnlyThoseWhoAreWatching()
     {
         var group = await _manager.CreateGroupAsync(_anna.Id, [_ben.Id, _carl.Id]);

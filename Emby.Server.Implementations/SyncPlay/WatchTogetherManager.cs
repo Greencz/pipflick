@@ -37,6 +37,11 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
     private const double LowBufferSeconds = 3;
 
     /// <summary>
+    /// How many chat messages to hand out at once.
+    /// </summary>
+    private const int MaxMessages = 200;
+
+    /// <summary>
     /// A conversion that is this close to the picture is what the picture waits for.
     /// </summary>
     private const double SlowConversionSeconds = 10;
@@ -201,6 +206,57 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
         });
 
     /// <inheritdoc />
+    public async Task<IReadOnlyList<WatchMessageDto>?> GetMessagesAsync(Guid userId, Guid groupId, long? beforeId, int limit)
+    {
+        var context = await _dbProvider.CreateDbContextAsync().ConfigureAwait(false);
+        await using (context.ConfigureAwait(false))
+        {
+            if (!await IsJoinedAsync(context, userId, groupId).ConfigureAwait(false))
+            {
+                return null;
+            }
+
+            var messages = await context.WatchGroupMessages
+                .AsNoTracking()
+                .Where(message => message.GroupId.Equals(groupId) && (beforeId == null || message.Id < beforeId))
+                .OrderByDescending(message => message.Id)
+                .Take(Math.Clamp(limit, 1, MaxMessages))
+                .ToListAsync()
+                .ConfigureAwait(false);
+            messages.Reverse();
+            return messages.Select(ToDto).ToList();
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<WatchMessageDto?> SendMessageAsync(Guid userId, Guid groupId, string text)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(text);
+
+        var context = await _dbProvider.CreateDbContextAsync().ConfigureAwait(false);
+        await using (context.ConfigureAwait(false))
+        {
+            if (!await IsJoinedAsync(context, userId, groupId).ConfigureAwait(false))
+            {
+                return null;
+            }
+
+            var message = new WatchGroupMessage { GroupId = groupId, UserId = userId, Text = text.Trim(), DateCreated = DateTime.UtcNow };
+            context.WatchGroupMessages.Add(message);
+            await context.SaveChangesAsync().ConfigureAwait(false);
+
+            var dto = ToDto(message);
+            var readers = await context.WatchGroupMembers
+                .Where(member => member.GroupId.Equals(groupId) && member.IsJoined)
+                .Select(member => member.UserId)
+                .ToListAsync()
+                .ConfigureAwait(false);
+            await _sessionManager.SendMessageToUserSessions(readers, SessionMessageType.WatchTogether, new WatchTogetherUpdate(groupId, null, dto), CancellationToken.None).ConfigureAwait(false);
+            return dto;
+        }
+    }
+
+    /// <inheritdoc />
     public async Task<bool> ReportStatusAsync(SessionInfo session, WatchStatusDto status, bool isBehind, double bufferedSeconds)
     {
         ArgumentNullException.ThrowIfNull(session);
@@ -294,6 +350,9 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
 
         return WatchDelayReason.Connection;
     }
+
+    private static Task<bool> IsJoinedAsync(JellyfinDbContext context, Guid userId, Guid groupId)
+        => context.WatchGroupMembers.AnyAsync(member => member.GroupId.Equals(groupId) && member.UserId.Equals(userId) && member.IsJoined);
 
     private static void AddMember(WatchGroup group, Guid userId, Guid? invitedBy)
     {
@@ -411,6 +470,9 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
             CancellationToken.None);
 
     private string GetName(Guid userId) => _userManager.GetUserById(userId)?.Username ?? string.Empty;
+
+    private WatchMessageDto ToDto(WatchGroupMessage message)
+        => new(message.Id, message.UserId, GetName(message.UserId), message.Text, DateTime.SpecifyKind(message.DateCreated, DateTimeKind.Utc));
 
     private WatchGroupSetup ToSetup(WatchGroup group)
         => new(
