@@ -122,13 +122,13 @@ public class DisplayPreferencesController : BaseJellyfinApiController
 
         HomeSectionType[] defaults =
         {
-            HomeSectionType.SmallLibraryTiles,
             HomeSectionType.Resume,
+            HomeSectionType.NextUp,
+            HomeSectionType.LatestMedia,
+            HomeSectionType.SmallLibraryTiles,
             HomeSectionType.ResumeAudio,
             HomeSectionType.ResumeBook,
             HomeSectionType.LiveTv,
-            HomeSectionType.NextUp,
-            HomeSectionType.LatestMedia,
             HomeSectionType.None,
         };
 
