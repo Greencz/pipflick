@@ -9,6 +9,7 @@ using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Model.Branding;
 using MediaBrowser.Model.Configuration;
+using MediaBrowser.Model.ConnectedApps;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -73,12 +74,20 @@ public class ConfigurationController : BaseJellyfinApiController
     /// </summary>
     /// <param name="key">Configuration key.</param>
     /// <response code="200">Configuration returned.</response>
+    /// <response code="403">This configuration holds secrets.</response>
     /// <returns>Configuration.</returns>
     [HttpGet("Configuration/{key}")]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesFile(MediaTypeNames.Application.Json)]
     public ActionResult<object> GetNamedConfiguration([FromRoute, Required] string key)
     {
+        // Everybody who is signed in can read these, and this one has keys in it
+        if (string.Equals(key, ConnectedAppsOptions.ConfigurationKey, StringComparison.OrdinalIgnoreCase))
+        {
+            return Forbid();
+        }
+
         return _configurationManager.GetConfiguration(key);
     }
 

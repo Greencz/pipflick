@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Providers.MediaInfo;
 using Xunit;
@@ -43,6 +44,21 @@ public class TrackNumberKeeperTests
         var before = Number([Same(), Same()]);
         var after = Number([new() { Type = MediaStreamType.Subtitle, IsExternal = true, Path = "film.srt" }, Same(), Same()]);
         Assert.Equal(2, TrackNumberKeeper.FindNewIndex(1, MediaStreamType.Audio, before, after));
+    }
+
+    [Fact]
+    public void AddFiles_NewFile_LeavesTheOtherNumbersAlone()
+    {
+        static MediaStream File(string path) => new() { Type = MediaStreamType.Subtitle, Language = "eng", IsExternal = true, Path = path };
+        var before = Number([.. _tracks, File("film.en.srt")]);
+        List<MediaStream> after = [.. _tracks];
+        TrackNumberKeeper.AddFiles(after, [File("film.cs.srt"), File("film.en.srt")], before);
+
+        Assert.Equal(["film.en.srt", "film.cs.srt"], after.Skip(_tracks.Length).Select(i => i.Path));
+        for (var i = 0; i < before.Count; i++)
+        {
+            Assert.Equal(i, TrackNumberKeeper.FindNewIndex(i, before[i].Type, before, Number(after)));
+        }
     }
 
     private static List<MediaStream> Number(IEnumerable<MediaStream> streams)

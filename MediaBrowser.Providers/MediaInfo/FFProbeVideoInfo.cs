@@ -233,8 +233,8 @@ namespace MediaBrowser.Providers.MediaInfo
                 chapters = [];
             }
 
-            // Download and insert external streams before the streams from the file to preserve stream IDs on remote videos
-            await AddExternalSubtitlesAsync(video, mediaStreams, options, cancellationToken).ConfigureAwait(false);
+            var oldStreams = _mediaStreamRepository.GetMediaStreams(new MediaStreamQuery { ItemId = video.Id });
+            await AddExternalSubtitlesAsync(video, mediaStreams, oldStreams, options, cancellationToken).ConfigureAwait(false);
 
             for (var i = 0; i < mediaStreams.Count; i++)
             {
@@ -272,7 +272,6 @@ namespace MediaBrowser.Providers.MediaInfo
 
             video.HasSubtitles = mediaStreams.Any(i => i.Type == MediaStreamType.Subtitle);
 
-            var oldStreams = _mediaStreamRepository.GetMediaStreams(new MediaStreamQuery { ItemId = video.Id });
             _mediaStreamRepository.SaveMediaStreams(video.Id, mediaStreams, cancellationToken);
             _trackNumberKeeper.Update(video, oldStreams, mediaStreams, cancellationToken);
 
@@ -538,12 +537,14 @@ namespace MediaBrowser.Providers.MediaInfo
         /// </summary>
         /// <param name="video">The video.</param>
         /// <param name="currentStreams">The current streams.</param>
+        /// <param name="oldStreams">The streams before the refresh.</param>
         /// <param name="options">The refreshOptions.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
         /// <returns>Task.</returns>
         private async Task AddExternalSubtitlesAsync(
             Video video,
             List<MediaStream> currentStreams,
+            IReadOnlyList<MediaStream> oldStreams,
             MetadataRefreshOptions options,
             CancellationToken cancellationToken)
         {
@@ -580,7 +581,15 @@ namespace MediaBrowser.Providers.MediaInfo
 
             video.SubtitleFiles = externalSubtitleStreams.Select(i => i.Path).Distinct().ToArray();
 
-            currentStreams.InsertRange(0, externalSubtitleStreams);
+            if (video.IsFileProtocol)
+            {
+                TrackNumberKeeper.AddFiles(currentStreams, externalSubtitleStreams, oldStreams);
+            }
+            else
+            {
+                // The streams inside a remote video are only known once it plays, so the files go first to keep their numbers then
+                currentStreams.InsertRange(0, externalSubtitleStreams);
+            }
         }
 
         /// <summary>

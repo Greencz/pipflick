@@ -1,0 +1,109 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
+using System.Threading.Tasks;
+using Jellyfin.Api.Extensions;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Subtitles;
+using MediaBrowser.Model.Subtitles;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+
+namespace Jellyfin.Api.Controllers;
+
+/// <summary>
+/// Finding subtitles while watching. Everybody who can see a film can add subtitles to it.
+/// </summary>
+[Route("Videos/{itemId}/Subtitles")]
+[Authorize]
+public class SubtitleFinderController : BaseJellyfinApiController
+{
+    /// <summary>
+    /// Shorter than the time after which a proxy between the browser and the server gives up.
+    /// </summary>
+    private static readonly TimeSpan _maxWait = TimeSpan.FromSeconds(20);
+
+    private readonly ILibraryManager _libraryManager;
+    private readonly ISubtitleFinder _subtitleFinder;
+    private readonly ISubtitleTimings _subtitleTimings;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="SubtitleFinderController"/> class.
+    /// </summary>
+    /// <param name="libraryManager">Instance of the <see cref="ILibraryManager"/> interface.</param>
+    /// <param name="subtitleFinder">Instance of the <see cref="ISubtitleFinder"/> interface.</param>
+    /// <param name="subtitleTimings">Instance of the <see cref="ISubtitleTimings"/> interface.</param>
+    public SubtitleFinderController(ILibraryManager libraryManager, ISubtitleFinder subtitleFinder, ISubtitleTimings subtitleTimings)
+    {
+        _libraryManager = libraryManager;
+        _subtitleFinder = subtitleFinder;
+        _subtitleTimings = subtitleTimings;
+    }
+
+    /// <summary>
+    /// Searches for subtitles. Ask again while the state says it is still searching.
+    /// </summary>
+    /// <param name="itemId">The film or episode.</param>
+    /// <param name="isFresh">Whether to search again when there is a recent result.</param>
+    /// <response code="200">Results returned.</response>
+    /// <response code="404">Item not found.</response>
+    /// <returns>The results.</returns>
+    [HttpGet("Search")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<SubtitleSearchDto>> SearchSubtitles([FromRoute, Required] Guid itemId, [FromQuery] bool isFresh = false)
+        => GetVideo(itemId) is { } video
+            ? await _subtitleFinder.SearchAsync(video, isFresh, _maxWait, HttpContext.RequestAborted).ConfigureAwait(false)
+            : NotFound();
+
+    /// <summary>
+    /// Downloads subtitles that were found.
+    /// </summary>
+    /// <param name="itemId">The film or episode.</param>
+    /// <param name="subtitleId">The id of the result.</param>
+    /// <response code="200">Download ended.</response>
+    /// <response code="404">Item not found.</response>
+    /// <returns>How it ended and the new track.</returns>
+    [HttpPost("Search/{subtitleId}")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<SubtitleDownloadDto>> DownloadFoundSubtitles([FromRoute, Required] Guid itemId, [FromRoute, Required] string subtitleId)
+        => GetVideo(itemId) is { } video
+            ? await _subtitleFinder.DownloadAsync(video, subtitleId, HttpContext.RequestAborted).ConfigureAwait(false)
+            : NotFound();
+
+    /// <summary>
+    /// Gets how far you moved the subtitles of a film.
+    /// </summary>
+    /// <param name="itemId">The film or episode.</param>
+    /// <response code="200">Timings returned.</response>
+    /// <response code="404">Item not found.</response>
+    /// <returns>The tracks that are moved.</returns>
+    [HttpGet("Timings")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<IReadOnlyList<SubtitleTimingDto>>> GetSubtitleTimings([FromRoute, Required] Guid itemId)
+        => GetVideo(itemId) is { } video
+            ? Ok(await _subtitleTimings.GetAsync(User.GetUserId(), video).ConfigureAwait(false))
+            : NotFound();
+
+    /// <summary>
+    /// Remembers how far you moved a subtitle track.
+    /// </summary>
+    /// <param name="itemId">The film or episode.</param>
+    /// <param name="timing">The track and how far it is moved.</param>
+    /// <response code="204">Timing saved.</response>
+    /// <response code="404">Item or track not found.</response>
+    /// <returns>Nothing.</returns>
+    [HttpPost("Timings")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult> SetSubtitleTiming([FromRoute, Required] Guid itemId, [FromBody, Required] SubtitleTimingDto timing)
+        => GetVideo(itemId) is { } video && await _subtitleTimings.SetAsync(User.GetUserId(), video, timing).ConfigureAwait(false)
+            ? NoContent()
+            : NotFound();
+
+    private Video? GetVideo(Guid itemId) => _libraryManager.GetItemById<Video>(itemId, User.GetUserId());
+}

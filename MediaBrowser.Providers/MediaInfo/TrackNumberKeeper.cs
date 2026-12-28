@@ -3,8 +3,12 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.IO;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Entities;
+using System.Globalization;
+using System.IO;
+using Microsoft.Extensions.Logging;
 
 namespace MediaBrowser.Providers.MediaInfo;
 
@@ -16,16 +20,22 @@ public class TrackNumberKeeper
 {
     private readonly IUserManager _userManager;
     private readonly IUserDataManager _userDataManager;
+    private readonly IPathManager _pathManager;
+    private readonly ILogger<TrackNumberKeeper> _logger;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TrackNumberKeeper"/> class.
     /// </summary>
     /// <param name="userManager">The user manager.</param>
     /// <param name="userDataManager">The user data manager.</param>
-    public TrackNumberKeeper(IUserManager userManager, IUserDataManager userDataManager)
+    /// <param name="pathManager">The path manager.</param>
+    /// <param name="logger">The logger.</param>
+    public TrackNumberKeeper(IUserManager userManager, IUserDataManager userDataManager, IPathManager pathManager, ILogger<TrackNumberKeeper> logger)
     {
         _userManager = userManager;
         _userDataManager = userDataManager;
+        _pathManager = pathManager;
+        _logger = logger;
     }
 
     /// <summary>
@@ -56,6 +66,16 @@ public class TrackNumberKeeper
     }
 
     /// <summary>
+    /// Adds the subtitle files after the tracks of the film, those that were there before first.
+    /// Somebody may be watching right now, and their player keeps asking for tracks by the old numbers.
+    /// </summary>
+    /// <param name="streams">The tracks of the film.</param>
+    /// <param name="files">The subtitle files next to it.</param>
+    /// <param name="oldStreams">The tracks before the change.</param>
+    public static void AddFiles(List<MediaStream> streams, IReadOnlyList<MediaStream> files, IReadOnlyList<MediaStream> oldStreams)
+        => streams.AddRange(files.OrderBy(file => oldStreams.FirstOrDefault(i => IsSameTrack(i, file))?.Index ?? int.MaxValue));
+
+    /// <summary>
     /// Moves every user's remembered tracks to their new numbers.
     /// </summary>
     /// <param name="video">The video.</param>
@@ -69,6 +89,8 @@ public class TrackNumberKeeper
         {
             return;
         }
+
+        DeleteExtractedSubtitles(video, oldStreams, newStreams);
 
         foreach (var user in _userManager.GetUsers())
         {
@@ -100,4 +122,31 @@ public class TrackNumberKeeper
             && string.Equals(a.Title, b.Title, StringComparison.Ordinal)
             && string.Equals(a.Codec, b.Codec, StringComparison.OrdinalIgnoreCase)
             && (!a.IsExternal || string.Equals(a.Path, b.Path, StringComparison.Ordinal));
+
+    /// <summary>
+    /// Subtitles taken out of the film are kept under their number, so under a new number they would be the wrong ones.
+    /// </summary>
+    private void DeleteExtractedSubtitles(Video video, IReadOnlyList<MediaStream> oldStreams, IReadOnlyList<MediaStream> newStreams)
+    {
+        static IEnumerable<MediaStream> Inside(IReadOnlyList<MediaStream> streams) => streams.Where(i => i.Type == MediaStreamType.Subtitle && !i.IsExternal);
+        if (Inside(oldStreams).Select(i => i.Index).SequenceEqual(Inside(newStreams).Select(i => i.Index)))
+        {
+            return;
+        }
+
+        var folder = _pathManager.GetSubtitleFolderPath(video.Id.ToString("N", CultureInfo.InvariantCulture));
+        if (folder is null || !Directory.Exists(folder))
+        {
+            return;
+        }
+
+        try
+        {
+            Directory.Delete(folder, true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogError(ex, "Could not delete the old subtitles in {Folder}", folder);
+        }
+    }
 }

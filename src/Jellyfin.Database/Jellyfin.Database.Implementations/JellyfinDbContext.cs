@@ -114,6 +114,11 @@ public class JellyfinDbContext(DbContextOptions<JellyfinDbContext> options, ILog
     public DbSet<PlaybackHistory> PlaybackHistory => Set<PlaybackHistory>();
 
     /// <summary>
+    /// Gets the <see cref="DbSet{TEntity}"/> containing how far people moved subtitles.
+    /// </summary>
+    public DbSet<SubtitleTiming> SubtitleTimings => Set<SubtitleTiming>();
+
+    /// <summary>
     /// Gets the <see cref="DbSet{TEntity}"/> containing the user data.
     /// </summary>
     public DbSet<UserData> UserData => Set<UserData>();

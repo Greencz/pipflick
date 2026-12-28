@@ -19,6 +19,7 @@ using Emby.Photos;
 using Emby.Server.Implementations.Chapters;
 using Emby.Server.Implementations.Collections;
 using Emby.Server.Implementations.Configuration;
+using Emby.Server.Implementations.ConnectedApps;
 using Emby.Server.Implementations.Cryptography;
 using Emby.Server.Implementations.Data;
 using Emby.Server.Implementations.Devices;
@@ -35,6 +36,7 @@ using Emby.Server.Implementations.QuickConnect;
 using Emby.Server.Implementations.ScheduledTasks;
 using Emby.Server.Implementations.Serialization;
 using Emby.Server.Implementations.Session;
+using Emby.Server.Implementations.Subtitles;
 using Emby.Server.Implementations.SyncPlay;
 using Emby.Server.Implementations.TV;
 using Emby.Server.Implementations.Updates;
@@ -61,6 +63,7 @@ using MediaBrowser.Controller.Chapters;
 using MediaBrowser.Controller.ClientEvent;
 using MediaBrowser.Controller.Collections;
 using MediaBrowser.Controller.Configuration;
+using MediaBrowser.Controller.ConnectedApps;
 using MediaBrowser.Controller.Drawing;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
@@ -616,6 +619,10 @@ namespace Emby.Server.Implementations
             serviceCollection.AddSingleton(TimeProvider.System);
             serviceCollection.AddSingleton<WatchTogetherManager>();
             serviceCollection.AddSingleton<IWatchTogetherManager>(services => services.GetRequiredService<WatchTogetherManager>());
+
+            serviceCollection.AddSingleton<IConnectedApps, ConnectedAppsManager>();
+            serviceCollection.AddSingleton<ISubtitleFinder, BazarrSubtitleFinder>();
+            serviceCollection.AddSingleton<ISubtitleTimings, SubtitleTimings>();
 
             serviceCollection.AddSingleton<IUserViewManager, UserViewManager>();
 
