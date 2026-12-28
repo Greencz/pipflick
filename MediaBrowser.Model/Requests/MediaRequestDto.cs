@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Jellyfin.Database.Implementations.Enums;
 
 namespace MediaBrowser.Model.Requests;
@@ -6,32 +7,125 @@ namespace MediaBrowser.Model.Requests;
 /// <summary>
 /// A film or series somebody asked for.
 /// </summary>
-/// <param name="Id">The id of the request.</param>
-/// <param name="UserId">Who asked.</param>
-/// <param name="UserName">The name of who asked.</param>
-/// <param name="Kind">Whether it is a film or a series.</param>
-/// <param name="ExternalId">The number at TMDB or TheTVDB.</param>
-/// <param name="Title">The title.</param>
-/// <param name="Year">The year it came out.</param>
-/// <param name="PosterUrl">The address of the poster.</param>
-/// <param name="Seasons">How much of a series is wanted.</param>
-/// <param name="State">How far it is.</param>
-/// <param name="Progress">How much of it is downloaded, from 0 to 100, or null.</param>
-/// <param name="ItemId">The item in the library once it arrived.</param>
-/// <param name="IsNews">Whether something happened that the one who asked has not looked at.</param>
-/// <param name="DateAsked">When it was asked for.</param>
-public record MediaRequestDto(
-    Guid Id,
-    Guid UserId,
-    string UserName,
-    MediaRequestKind Kind,
-    int ExternalId,
-    string Title,
-    int? Year,
-    string? PosterUrl,
-    MediaRequestSeasons Seasons,
-    MediaRequestState State,
-    int? Progress,
-    Guid? ItemId,
-    bool IsNews,
-    DateTime DateAsked);
+public class MediaRequestDto
+{
+    /// <summary>
+    /// Gets the id of the request.
+    /// </summary>
+    public required Guid Id { get; init; }
+
+    /// <summary>
+    /// Gets who asked.
+    /// </summary>
+    public required Guid UserId { get; init; }
+
+    /// <summary>
+    /// Gets the name of who asked.
+    /// </summary>
+    public required string UserName { get; init; }
+
+    /// <summary>
+    /// Gets whether it is a film or a series.
+    /// </summary>
+    public required MediaRequestKind Kind { get; init; }
+
+    /// <summary>
+    /// Gets the number at TMDB or TheTVDB.
+    /// </summary>
+    public required int ExternalId { get; init; }
+
+    /// <summary>
+    /// Gets the title.
+    /// </summary>
+    public required string Title { get; init; }
+
+    /// <summary>
+    /// Gets the year it came out.
+    /// </summary>
+    public int? Year { get; init; }
+
+    /// <summary>
+    /// Gets the address of the poster.
+    /// </summary>
+    public string? PosterUrl { get; init; }
+
+    /// <summary>
+    /// Gets the seasons that are wanted, or an empty list for all of them.
+    /// </summary>
+    public IReadOnlyList<int> Seasons { get; init; } = [];
+
+    /// <summary>
+    /// Gets a value indicating whether new episodes are wanted as they come out.
+    /// </summary>
+    public bool WantsNewEpisodes { get; init; }
+
+    /// <summary>
+    /// Gets how far it is.
+    /// </summary>
+    public required MediaRequestState State { get; init; }
+
+    /// <summary>
+    /// Gets what is happening while it is on its way.
+    /// </summary>
+    public MediaRequestStep Step { get; init; }
+
+    /// <summary>
+    /// Gets how much of it is downloaded, from 0 to 100, or null.
+    /// </summary>
+    public int? Progress { get; init; }
+
+    /// <summary>
+    /// Gets how many minutes the download still takes, or null.
+    /// </summary>
+    public int? MinutesLeft { get; init; }
+
+    /// <summary>
+    /// Gets why it does not get any further.
+    /// </summary>
+    public MediaRequestProblem Problem { get; init; }
+
+    /// <summary>
+    /// Gets what the app itself says about the problem. Only for administrators.
+    /// </summary>
+    public string? ProblemDetail { get; init; }
+
+    /// <summary>
+    /// Gets when it, or the next part of it, comes out.
+    /// </summary>
+    public DateTime? DateOut { get; init; }
+
+    /// <summary>
+    /// Gets how many of the wanted episodes are in the library.
+    /// </summary>
+    public int? EpisodesHere { get; init; }
+
+    /// <summary>
+    /// Gets how many episodes are wanted.
+    /// </summary>
+    public int? EpisodesWanted { get; init; }
+
+    /// <summary>
+    /// Gets why an administrator said no.
+    /// </summary>
+    public string? DeclineReason { get; init; }
+
+    /// <summary>
+    /// Gets the item in the library.
+    /// </summary>
+    public Guid? ItemId { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether something happened that the one who asked has not looked at.
+    /// </summary>
+    public bool IsNews { get; init; }
+
+    /// <summary>
+    /// Gets when it was asked for.
+    /// </summary>
+    public DateTime DateAsked { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether cancelling could also delete what already came. Only for administrators.
+    /// </summary>
+    public bool CanDeleteFiles { get; init; }
+}

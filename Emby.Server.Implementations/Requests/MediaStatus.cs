@@ -1,0 +1,150 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text.Json.Nodes;
+using Jellyfin.Database.Implementations.Enums;
+using MediaBrowser.Model.Requests;
+
+namespace Emby.Server.Implementations.Requests;
+
+/// <summary>
+/// How far a film or some seasons of a series are, read from what Radarr or Sonarr says.
+/// </summary>
+internal sealed record MediaStatus(
+    MediaRequestStep Step,
+    int? Progress = null,
+    int? MinutesLeft = null,
+    MediaRequestProblem Problem = MediaRequestProblem.None,
+    string? Detail = null,
+    DateTime? DateOut = null)
+{
+    // Looking takes a while, and what was found needs a moment to turn up in the queue.
+    public static readonly TimeSpan SearchTime = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// Reads how far it is.
+    /// </summary>
+    /// <param name="kind">Whether it is a film or a series.</param>
+    /// <param name="media">The film or series.</param>
+    /// <param name="wanted">The episodes that are wanted, also those that are not out yet.</param>
+    /// <param name="queue">What is being downloaded of it.</param>
+    /// <param name="isSearching">Whether the app is looking for it right now.</param>
+    /// <param name="searched">When it was last looked for.</param>
+    /// <returns>The status.</returns>
+    public static MediaStatus Read(MediaRequestKind kind, KnownMedia media, IReadOnlyList<KnownEpisode> wanted, IReadOnlyList<JsonObject> queue, bool isSearching, DateTime searched)
+    {
+        if (queue.Count > 0)
+        {
+            return ReadQueue(queue);
+        }
+
+        if (kind == MediaRequestKind.Movie)
+        {
+            if (media.HasFile)
+            {
+                return new MediaStatus(MediaRequestStep.Importing);
+            }
+
+            if (media.Json["isAvailable"] is not null && !MediaDownloader.ReadBool(media.Json["isAvailable"]))
+            {
+                return new MediaStatus(MediaRequestStep.NotOutYet, DateOut: GetReleaseDate(media.Json));
+            }
+        }
+        else if (media.Episodes.Count > 0 && !wanted.Any(i => i.IsOut && !i.HasFile))
+        {
+            // Everything that is out was downloaded. Whether the rest can come depends on the calendar.
+            return wanted.Any(i => !i.HasFile) || wanted.Count == 0
+                ? new MediaStatus(MediaRequestStep.NotOutYet, DateOut: wanted.Where(i => !i.HasFile).Min(i => i.DateOut))
+                : new MediaStatus(MediaRequestStep.Importing);
+        }
+
+        return isSearching || DateTime.UtcNow - searched < SearchTime
+            ? new MediaStatus(MediaRequestStep.Searching)
+            : new MediaStatus(MediaRequestStep.Searching, Problem: MediaRequestProblem.NothingFound);
+    }
+
+    // Gets when a film can be had, which is not when it comes to the cinemas.
+    private static DateTime? GetReleaseDate(JsonObject film)
+    {
+        var dates = new[] { "digitalRelease", "physicalRelease" }.Select(i => ReadDate(film[i])).Where(i => i is not null).ToList();
+        return dates.Count > 0 ? dates.Min() : null;
+    }
+
+    internal static DateTime? ReadDate(JsonNode? node)
+        => DateTime.TryParse(node?.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var date) ? date : null;
+
+    private static MediaStatus ReadQueue(IReadOnlyList<JsonObject> queue)
+    {
+        var records = queue.Select(i => (Json: i, Problem: GetProblem(i))).ToList();
+        var healthy = records.Where(i => i.Problem == MediaRequestProblem.None).Select(i => i.Json).ToList();
+
+        // One broken part does not matter as long as others move
+        var counted = healthy.Count > 0 ? healthy : queue;
+        var size = counted.Sum(i => MediaDownloader.ReadDouble(i["size"]));
+        int? progress = size > 0 ? (int)Math.Clamp(100 * (1 - (counted.Sum(i => MediaDownloader.ReadDouble(i["sizeleft"])) / size)), 0, 100) : null;
+        var step = GetStep(counted);
+        if (healthy.Count == 0)
+        {
+            var (json, problem) = records[0];
+            return new MediaStatus(step, step == MediaRequestStep.Downloading ? progress : null, Problem: problem, Detail: GetMessages(json).FirstOrDefault());
+        }
+
+        var left = healthy
+            .Select(i => TimeSpan.TryParse(i["timeleft"]?.ToString(), CultureInfo.InvariantCulture, out var time) ? time : TimeSpan.Zero)
+            .Max();
+        return step == MediaRequestStep.Downloading
+            ? new MediaStatus(step, progress, left > TimeSpan.Zero ? (int)Math.Ceiling(left.TotalMinutes) : null)
+            : new MediaStatus(step);
+    }
+
+    private static MediaRequestStep GetStep(IReadOnlyList<JsonObject> queue)
+    {
+        if (queue.All(i => i["trackedDownloadState"]?.ToString() is "importPending" or "importing" or "importBlocked" or "imported"))
+        {
+            return MediaRequestStep.Importing;
+        }
+
+        return queue.All(i => i["status"]?.ToString() is "queued" or "delay" or "unknown") ? MediaRequestStep.Queued : MediaRequestStep.Downloading;
+    }
+
+    private static MediaRequestProblem GetProblem(JsonObject record)
+    {
+        var status = record["status"]?.ToString();
+        var state = record["trackedDownloadState"]?.ToString();
+        var health = record["trackedDownloadStatus"]?.ToString();
+        if (status is "downloadClientUnavailable")
+        {
+            return MediaRequestProblem.DownloaderNotAnswering;
+        }
+
+        if (GetMessages(record).Any(i => i.Contains("free space", StringComparison.OrdinalIgnoreCase) || i.Contains("disk full", StringComparison.OrdinalIgnoreCase) || i.Contains("no space", StringComparison.OrdinalIgnoreCase)))
+        {
+            return MediaRequestProblem.NoSpace;
+        }
+
+        if (status is "failed" || state is "failed" or "failedPending")
+        {
+            return MediaRequestProblem.DownloadFailed;
+        }
+
+        if (state is "importBlocked" || (state is "importPending" && health is "warning" or "error"))
+        {
+            return MediaRequestProblem.ImportFailed;
+        }
+
+        if (status is "paused")
+        {
+            return MediaRequestProblem.Paused;
+        }
+
+        return status is "warning" || health is "error" ? MediaRequestProblem.Stalled : MediaRequestProblem.None;
+    }
+
+    private static IEnumerable<string> GetMessages(JsonObject record)
+        => (record["statusMessages"] as JsonArray ?? [])
+            .SelectMany(i => (i?["messages"] as JsonArray ?? []).Select(message => message?.ToString()))
+            .Append(record["errorMessage"]?.ToString())
+            .OfType<string>()
+            .Where(i => i.Length > 0);
+}

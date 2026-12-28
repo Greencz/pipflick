@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using Jellyfin.Database.Implementations.Enums;
 
@@ -21,7 +22,13 @@ public class AskForMediaDto
     public int ExternalId { get; set; }
 
     /// <summary>
-    /// Gets or sets how much of a series is wanted.
+    /// Gets or sets the seasons that are wanted. Nothing means all of them.
     /// </summary>
-    public MediaRequestSeasons Seasons { get; set; }
+    [MaxLength(200)]
+    public IReadOnlyList<int>? Seasons { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether new episodes are wanted as they come out.
+    /// </summary>
+    public bool WantsNewEpisodes { get; set; }
 }

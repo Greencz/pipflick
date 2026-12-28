@@ -875,6 +875,45 @@ namespace Jellyfin.Server.Implementations.Migrations
                     b.HasAnnotation("Sqlite:UseSqlReturningClause", false);
                 });
 
+            modelBuilder.Entity("Jellyfin.Database.Implementations.Entities.MediaDownload", b =>
+                {
+                    b.Property<int>("Kind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("ExternalId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("AppId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("DateSearched")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SeasonsMarkedBefore")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SeasonsTurnedOn")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("WasAdded")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("WasInLibrary")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("WasTurnedOn")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("WereNewSeasonsTurnedOn")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Kind", "ExternalId");
+
+                    b.ToTable("MediaDownloads");
+
+                    b.HasAnnotation("Sqlite:UseSqlReturningClause", false);
+                });
+
             modelBuilder.Entity("Jellyfin.Database.Implementations.Entities.MediaRequest", b =>
                 {
                     b.Property<Guid>("Id")
@@ -893,6 +932,12 @@ namespace Jellyfin.Server.Implementations.Migrations
                     b.Property<DateTime?>("DateDeclined")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("DeclineReason")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("EpisodesTold")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("ExternalId")
                         .HasColumnType("INTEGER");
 
@@ -908,8 +953,11 @@ namespace Jellyfin.Server.Implementations.Migrations
                     b.Property<string>("PosterUrl")
                         .HasColumnType("TEXT");
 
-                    b.Property<int>("Seasons")
+                    b.Property<int>("Problem")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("SeasonNumbers")
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("Title")
                         .IsRequired()
@@ -918,13 +966,15 @@ namespace Jellyfin.Server.Implementations.Migrations
                     b.Property<Guid>("UserId")
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("WantsNewEpisodes")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int?>("Year")
                         .HasColumnType("INTEGER");
 
                     b.HasKey("Id");
 
-                    b.HasIndex("UserId", "Kind", "ExternalId")
-                        .IsUnique();
+                    b.HasIndex("UserId", "Kind", "ExternalId");
 
                     b.ToTable("MediaRequests");
 

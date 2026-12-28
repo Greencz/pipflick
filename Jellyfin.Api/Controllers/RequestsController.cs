@@ -53,62 +53,163 @@ public class RequestsController : BaseJellyfinApiController
         => await _requests.SearchAsync(User.GetUserId(), term, HttpContext.RequestAborted).ConfigureAwait(false);
 
     /// <summary>
-    /// Asks for a film or series. An administrator's request is approved at once.
+    /// Gets the seasons of a series and which of them are here.
     /// </summary>
-    /// <param name="media">What is wanted.</param>
-    /// <response code="204">Asked.</response>
-    /// <response code="404">There is no such film or series.</response>
-    /// <response code="502">Radarr or Sonarr did not do it.</response>
-    /// <returns>Nothing.</returns>
-    [HttpPost]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    /// <param name="externalId">The number of the series at TheTVDB.</param>
+    /// <response code="200">Seasons returned.</response>
+    /// <response code="404">There is no such series.</response>
+    /// <response code="502">Sonarr did not answer.</response>
+    /// <returns>The seasons.</returns>
+    [HttpGet("Series/{externalId}")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status502BadGateway)]
-    public Task<ActionResult> AskForMedia([FromBody, Required] AskForMediaDto media)
-        => AnswerAsync(() => _requests.AskAsync(User.GetUserId(), media.Kind, media.ExternalId, media.Seasons, HttpContext.RequestAborted));
+    public async Task<ActionResult<SeriesSeasonsDto>> GetRequestableSeasons([FromRoute, Required] int externalId)
+    {
+        try
+        {
+            var seasons = await _requests.GetSeasonsAsync(User.GetUserId(), externalId, HttpContext.RequestAborted).ConfigureAwait(false);
+            return seasons is null ? NotFound() : seasons;
+        }
+        catch (ConnectedAppException ex)
+        {
+            return Explain(ex);
+        }
+    }
+
+    /// <summary>
+    /// Asks for a film or series. It is downloaded at once, unless an administrator wants to be asked first.
+    /// </summary>
+    /// <param name="media">What is wanted.</param>
+    /// <response code="200">Asked.</response>
+    /// <response code="404">There is no such film or series.</response>
+    /// <response code="502">Radarr or Sonarr did not do it.</response>
+    /// <returns>What became of it.</returns>
+    [HttpPost]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status502BadGateway)]
+    public Task<ActionResult<MediaAskResultDto>> AskForMedia([FromBody, Required] AskForMediaDto media)
+        => AnswerAsync(() => _requests.AskAsync(User.GetUserId(), media.Kind, media.ExternalId, media.Seasons, media.WantsNewEpisodes, HttpContext.RequestAborted));
 
     /// <summary>
     /// Says yes to a request.
     /// </summary>
     /// <param name="requestId">The id of the request.</param>
-    /// <response code="204">It will be downloaded.</response>
+    /// <response code="200">Answered.</response>
     /// <response code="404">There is no such request.</response>
     /// <response code="502">Radarr or Sonarr did not do it.</response>
-    /// <returns>Nothing.</returns>
+    /// <returns>What became of it.</returns>
     [HttpPost("{requestId}/Approve")]
     [Authorize(Policy = Policies.RequiresElevation)]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status502BadGateway)]
-    public Task<ActionResult> ApproveRequest([FromRoute, Required] Guid requestId)
+    public Task<ActionResult<MediaAskResultDto>> ApproveRequest([FromRoute, Required] Guid requestId)
         => AnswerAsync(() => _requests.ApproveAsync(requestId, HttpContext.RequestAborted));
 
     /// <summary>
-    /// Says no to a request.
+    /// Says no to a request, and stops it when it was on its way.
     /// </summary>
     /// <param name="requestId">The id of the request.</param>
+    /// <param name="answer">Why.</param>
     /// <response code="204">Declined.</response>
-    /// <response code="404">There is no such request that still waits.</response>
+    /// <response code="404">There is no such request that has not arrived yet.</response>
+    /// <response code="409">Nothing was changed, because the files were here before or others want them.</response>
+    /// <response code="502">Radarr or Sonarr did not stop it.</response>
     /// <returns>Nothing.</returns>
     [HttpPost("{requestId}/Decline")]
     [Authorize(Policy = Policies.RequiresElevation)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public Task<ActionResult> DeclineRequest([FromRoute, Required] Guid requestId)
-        => AnswerAsync(() => _requests.DeclineAsync(requestId));
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult> DeclineRequest([FromRoute, Required] Guid requestId, [FromBody] DeclineRequestDto? answer)
+    {
+        try
+        {
+            return Answer(await _requests.DeclineAsync(User.GetUserId(), requestId, answer?.Reason, answer?.DeleteFiles == true, HttpContext.RequestAborted).ConfigureAwait(false));
+        }
+        catch (ConnectedAppException ex)
+        {
+            return Explain(ex);
+        }
+    }
 
     /// <summary>
-    /// Forgets a request.
+    /// Tries again after something went wrong.
     /// </summary>
     /// <param name="requestId">The id of the request.</param>
-    /// <response code="204">Forgotten.</response>
+    /// <response code="200">Tried.</response>
     /// <response code="404">You have no such request.</response>
+    /// <response code="502">Radarr or Sonarr did not do it.</response>
+    /// <returns>What became of it.</returns>
+    [HttpPost("{requestId}/Retry")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status502BadGateway)]
+    public Task<ActionResult<MediaAskResultDto>> RetryRequest([FromRoute, Required] Guid requestId)
+        => AnswerAsync(() => _requests.RetryAsync(User.GetUserId(), requestId, HttpContext.RequestAborted));
+
+    /// <summary>
+    /// Cancels a request. The download stops when nobody else wants it, and what is in the library stays there.
+    /// </summary>
+    /// <param name="requestId">The id of the request.</param>
+    /// <param name="deleteFiles">Whether the files that came because of it go too. Only administrators can do that.</param>
+    /// <response code="204">Cancelled.</response>
+    /// <response code="403">Only administrators can delete files.</response>
+    /// <response code="404">You have no such request.</response>
+    /// <response code="409">Nothing was changed, because the files were here before or others want them.</response>
+    /// <response code="502">Radarr or Sonarr did not stop it.</response>
     /// <returns>Nothing.</returns>
     [HttpDelete("{requestId}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public Task<ActionResult> RemoveRequest([FromRoute, Required] Guid requestId)
-        => AnswerAsync(() => _requests.RemoveAsync(User.GetUserId(), requestId));
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult> RemoveRequest([FromRoute, Required] Guid requestId, [FromQuery] bool deleteFiles = false)
+    {
+        if (deleteFiles && !User.IsInRole(UserRoles.Administrator))
+        {
+            return Forbid();
+        }
+
+        try
+        {
+            return Answer(await _requests.RemoveAsync(User.GetUserId(), requestId, deleteFiles, HttpContext.RequestAborted).ConfigureAwait(false));
+        }
+        catch (ConnectedAppException ex)
+        {
+            return Explain(ex);
+        }
+    }
+
+    /// <summary>
+    /// Gets how requests are treated, and how much room there is.
+    /// </summary>
+    /// <response code="200">Settings returned.</response>
+    /// <returns>The settings.</returns>
+    [HttpGet("Settings")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public async Task<ActionResult<MediaRequestsSettingsDto>> GetRequestSettings()
+        => await _requests.GetSettingsAsync(HttpContext.RequestAborted).ConfigureAwait(false);
+
+    /// <summary>
+    /// Changes how requests are treated.
+    /// </summary>
+    /// <param name="settings">How requests are treated.</param>
+    /// <response code="204">Saved.</response>
+    /// <returns>Nothing.</returns>
+    [HttpPost("Settings")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public ActionResult SaveRequestSettings([FromBody, Required] SaveRequestSettingsDto settings)
+    {
+        _requests.SaveSettings(new MediaRequestsOptions { NeedsApproval = settings.NeedsApproval, KeepFreeGigabytes = settings.KeepFreeGigabytes });
+        return NoContent();
+    }
 
     /// <summary>
     /// Remembers that you looked at your requests.
@@ -123,16 +224,27 @@ public class RequestsController : BaseJellyfinApiController
         return NoContent();
     }
 
-    private async Task<ActionResult> AnswerAsync(Func<Task<bool>> action)
+    private async Task<ActionResult<MediaAskResultDto>> AnswerAsync(Func<Task<MediaAskOutcome>> action)
     {
         try
         {
-            return await action().ConfigureAwait(false) ? NoContent() : NotFound();
+            var outcome = await action().ConfigureAwait(false);
+            return outcome == MediaAskOutcome.NotFound ? NotFound() : new MediaAskResultDto(outcome);
         }
         catch (ConnectedAppException ex)
         {
-            // What the app itself said helps the administrator, others can't do anything with it
-            return StatusCode(StatusCodes.Status502BadGateway, User.IsInRole(UserRoles.Administrator) ? ex.Message : string.Empty);
+            return Explain(ex);
         }
     }
+
+    private ActionResult Answer(MediaRemoveResult result) => result switch
+    {
+        MediaRemoveResult.Removed => NoContent(),
+        MediaRemoveResult.FilesAreNotOurs => Conflict(),
+        _ => NotFound()
+    };
+
+    // What the app itself said helps the administrator, others can't do anything with it
+    private ObjectResult Explain(ConnectedAppException ex)
+        => StatusCode(StatusCodes.Status502BadGateway, User.IsInRole(UserRoles.Administrator) ? ex.Message : string.Empty);
 }

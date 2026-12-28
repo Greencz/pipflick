@@ -13,7 +13,7 @@ public class MediaRequestConfiguration : IEntityTypeConfiguration<MediaRequest>
     public void Configure(EntityTypeBuilder<MediaRequest> builder)
     {
         builder.HasKey(e => e.Id);
-        builder.HasIndex(e => new { e.UserId, e.Kind, e.ExternalId }).IsUnique();
+        builder.HasIndex(e => new { e.UserId, e.Kind, e.ExternalId });
         builder.HasOne<User>().WithMany().HasForeignKey(e => e.UserId).OnDelete(DeleteBehavior.Cascade);
     }
 }

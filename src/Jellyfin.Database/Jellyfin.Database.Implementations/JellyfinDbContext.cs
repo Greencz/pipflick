@@ -139,6 +139,11 @@ public class JellyfinDbContext(DbContextOptions<JellyfinDbContext> options, ILog
     public DbSet<MediaRequest> MediaRequests => Set<MediaRequest>();
 
     /// <summary>
+    /// Gets the <see cref="DbSet{TEntity}"/> containing what was changed in Radarr and Sonarr for requests.
+    /// </summary>
+    public DbSet<MediaDownload> MediaDownloads => Set<MediaDownload>();
+
+    /// <summary>
     /// Gets the <see cref="DbSet{TEntity}"/> containing what people keep from their friends.
     /// </summary>
     public DbSet<HiddenTitle> HiddenTitles => Set<HiddenTitle>();

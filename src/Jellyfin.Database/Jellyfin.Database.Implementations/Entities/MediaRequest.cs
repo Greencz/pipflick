@@ -44,9 +44,14 @@ public class MediaRequest
     public string? PosterUrl { get; set; }
 
     /// <summary>
-    /// Gets or sets how much of a series is wanted.
+    /// Gets or sets the seasons that are wanted, like "1,3", or null for all of them.
     /// </summary>
-    public MediaRequestSeasons Seasons { get; set; }
+    public string? SeasonNumbers { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether new episodes are wanted as they come out.
+    /// </summary>
+    public bool WantsNewEpisodes { get; set; }
 
     /// <summary>
     /// Gets or sets when it was asked for.
@@ -77,4 +82,19 @@ public class MediaRequest
     /// Gets or sets a value indicating whether something happened that the one who asked has not looked at.
     /// </summary>
     public bool IsNews { get; set; }
+
+    /// <summary>
+    /// Gets or sets why an administrator said no, or null.
+    /// </summary>
+    public string? DeclineReason { get; set; }
+
+    /// <summary>
+    /// Gets or sets the last problem people were told about.
+    /// </summary>
+    public MediaRequestProblem Problem { get; set; }
+
+    /// <summary>
+    /// Gets or sets how many of the wanted episodes were in the library when people last heard about it.
+    /// </summary>
+    public int EpisodesTold { get; set; }
 }

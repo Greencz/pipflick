@@ -17,10 +17,11 @@ internal sealed record FoundMedia(
     int? Year,
     string? Overview,
     string? PosterUrl,
-    int SeasonCount,
+    IReadOnlyList<int> Seasons,
     bool IsOnItsWay,
     int Votes,
-    IReadOnlyDictionary<string, string> ProviderIds)
+    IReadOnlyDictionary<string, string> ProviderIds,
+    bool IsEnded = false)
 {
     public static FoundMedia? Read(MediaRequestKind kind, JsonObject json)
     {
@@ -63,10 +64,11 @@ internal sealed record FoundMedia(
             year > 0 ? year : null,
             string.IsNullOrWhiteSpace(overview) ? null : overview,
             poster,
-            isMovie ? 0 : (json["seasons"] as JsonArray ?? []).Count(i => MediaDownloader.ReadInt(i?["seasonNumber"]) > 0),
-            isKnown && (json["monitored"]?.GetValue<bool>() == true || MediaDownloader.ReadInt(json["movieFileId"]) > 0),
+            KnownMedia.GetSeasons(json).Select(i => MediaDownloader.ReadInt(i["seasonNumber"])).Order().ToList(),
+            isKnown && (MediaDownloader.ReadBool(json["monitored"]) || MediaDownloader.ReadInt(json["movieFileId"]) > 0),
             MediaDownloader.ReadInt(isMovie ? ratings?["imdb"]?["votes"] ?? ratings?["tmdb"]?["votes"] : ratings?["votes"]),
-            ids);
+            ids,
+            MediaDownloader.ReadBool(json["ended"]));
     }
 
     // Looking something up by its number gives only the list of all pictures
