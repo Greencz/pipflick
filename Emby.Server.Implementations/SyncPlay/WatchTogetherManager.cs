@@ -11,9 +11,11 @@ using Jellyfin.Database.Implementations.Enums;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Notifications;
 using MediaBrowser.Controller.Session;
 using MediaBrowser.Controller.Social;
 using MediaBrowser.Controller.SyncPlay;
+using MediaBrowser.Model.Notifications;
 using MediaBrowser.Model.Session;
 using MediaBrowser.Model.SyncPlay;
 using Microsoft.EntityFrameworkCore;
@@ -56,6 +58,7 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
     private readonly IUserManager _userManager;
     private readonly ILibraryManager _libraryManager;
     private readonly IFriends _friends;
+    private readonly INotifications _notifications;
     private readonly ILogger<WatchTogetherManager> _logger;
 
     /// <summary>
@@ -67,6 +70,7 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
     /// <param name="userManager">The user manager.</param>
     /// <param name="libraryManager">The library manager.</param>
     /// <param name="friends">Who is friends with whom.</param>
+    /// <param name="notifications">What people should hear about.</param>
     /// <param name="logger">The logger.</param>
     public WatchTogetherManager(
         IDbContextFactory<JellyfinDbContext> dbProvider,
@@ -75,6 +79,7 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
         IUserManager userManager,
         ILibraryManager libraryManager,
         IFriends friends,
+        INotifications notifications,
         ILogger<WatchTogetherManager> logger)
     {
         _dbProvider = dbProvider;
@@ -83,6 +88,7 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
         _userManager = userManager;
         _libraryManager = libraryManager;
         _friends = friends;
+        _notifications = notifications;
         _logger = logger;
         _syncPlayManager.WatchGroupChanged += OnWatchGroupChanged;
     }
@@ -153,6 +159,7 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
 
             await context.SaveChangesAsync().ConfigureAwait(false);
             await NotifyAsync(group).ConfigureAwait(false);
+            TellInvited(group, userId, group.Members.Where(member => !member.IsJoined).Select(member => member.UserId).ToList());
             return ToDto(group, userId);
         });
 
@@ -160,10 +167,13 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
     public Task<bool> InviteAsync(Guid userId, Guid groupId, IReadOnlyCollection<Guid> otherUserIds)
         => ChangeAsync(userId, groupId, true, (_, group, _) =>
         {
-            foreach (var person in GetAllowed(userId, otherUserIds).Where(id => group.Members.All(member => !member.UserId.Equals(id))))
+            var people = GetAllowed(userId, otherUserIds).Where(id => group.Members.All(member => !member.UserId.Equals(id))).ToList();
+            foreach (var person in people)
             {
                 AddMember(group, person, userId);
             }
+
+            TellInvited(group, userId, people);
         });
 
     /// <inheritdoc />
@@ -192,6 +202,8 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
 
         if (isMember)
         {
+            _notifications.Withdraw(NotificationTopics.Group(groupId), [session.UserId]);
+            _notifications.Withdraw(NotificationTopics.Chat(groupId), [session.UserId]);
             _syncPlayManager.ConnectWatchGroup(session, setup!, CancellationToken.None);
         }
 
@@ -204,10 +216,14 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
         {
             group.Members.Remove(me);
             context.WatchGroupMembers.Remove(me);
+            _notifications.Withdraw(NotificationTopics.Group(groupId), [userId], true);
+            _notifications.Withdraw(NotificationTopics.Chat(groupId), [userId], true);
             // Nobody can watch together alone, but whoever still watches is not thrown out
             if (!group.Members.Any(member => member.IsJoined) || (group.Members.Count == 1 && _syncPlayManager.GetWatchGroup(groupId) is null))
             {
                 context.WatchGroups.Remove(group);
+                _notifications.Withdraw(NotificationTopics.Group(groupId), null, true);
+                _notifications.Withdraw(NotificationTopics.Chat(groupId), null, true);
             }
         });
 
@@ -258,6 +274,24 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
                 .ToListAsync()
                 .ConfigureAwait(false);
             await _sessionManager.SendMessageToUserSessions(readers, SessionMessageType.WatchTogether, new WatchTogetherUpdate(groupId, null, dto), CancellationToken.None).ConfigureAwait(false);
+
+            // Whoever watches with the group has the chat on the screen
+            var watching = _syncPlayManager.GetWatchGroup(groupId)?.ConnectedUsers;
+            _notifications.Add(new NotificationDraft
+            {
+                Kind = NotificationKind.Chat,
+                Event = NotificationEvent.ChatMessage,
+                UserIds = readers.Where(id => watching?.Contains(id) != true).ToList(),
+                Topic = NotificationTopics.Chat(groupId),
+                ActorId = userId,
+                AddsUp = true,
+                Details = new NotificationDetails
+                {
+                    Place = await context.WatchGroups.Where(i => i.Id.Equals(groupId)).Select(i => i.Name).FirstOrDefaultAsync().ConfigureAwait(false),
+                    TargetId = groupId,
+                    Text = dto.Text
+                }
+            });
             return dto;
         }
     }
@@ -475,6 +509,22 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
             SessionMessageType.WatchTogether,
             new WatchTogetherUpdate(group.Id),
             CancellationToken.None);
+
+    private void TellInvited(WatchGroup group, Guid userId, IReadOnlyCollection<Guid> people)
+    {
+        foreach (var person in people)
+        {
+            _notifications.Add(new NotificationDraft
+            {
+                Kind = NotificationKind.Group,
+                Event = NotificationEvent.GroupInvited,
+                UserIds = [person],
+                Topic = NotificationTopics.Group(group.Id),
+                ActorId = userId,
+                Details = new NotificationDetails { Title = _syncPlayManager.GetWatchGroup(group.Id) is null ? null : ToDto(group, person).ItemName, Place = group.Name, TargetId = group.Id }
+            });
+        }
+    }
 
     private string GetName(Guid userId) => _userManager.GetUserById(userId)?.Username ?? string.Empty;
 

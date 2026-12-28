@@ -8,8 +8,10 @@ using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Enums;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Notifications;
 using MediaBrowser.Controller.Session;
 using MediaBrowser.Controller.Social;
+using MediaBrowser.Model.Notifications;
 using MediaBrowser.Model.Requests;
 using MediaBrowser.Model.Session;
 using MediaBrowser.Model.Social;
@@ -28,6 +30,7 @@ public sealed class SavedLists : ISavedLists, IDisposable
     private readonly IUserManager _userManager;
     private readonly ILibraryManager _libraryManager;
     private readonly ISessionManager _sessionManager;
+    private readonly INotifications _notifications;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SavedLists"/> class.
@@ -37,18 +40,21 @@ public sealed class SavedLists : ISavedLists, IDisposable
     /// <param name="userManager">The user manager.</param>
     /// <param name="libraryManager">The library manager.</param>
     /// <param name="sessionManager">The session manager.</param>
+    /// <param name="notifications">What people should hear about.</param>
     public SavedLists(
         IDbContextFactory<JellyfinDbContext> dbProvider,
         IFriends friends,
         IUserManager userManager,
         ILibraryManager libraryManager,
-        ISessionManager sessionManager)
+        ISessionManager sessionManager,
+        INotifications notifications)
     {
         _dbProvider = dbProvider;
         _friends = friends;
         _userManager = userManager;
         _libraryManager = libraryManager;
         _sessionManager = sessionManager;
+        _notifications = notifications;
     }
 
     /// <inheritdoc />
@@ -109,6 +115,7 @@ public sealed class SavedLists : ISavedLists, IDisposable
     public Task<bool> DeleteAsync(Guid userId, Guid listId)
         => ChangeAsync(userId, listId, (context, list, me) =>
         {
+            _notifications.Withdraw(NotificationTopics.List(listId), me.IsOwner ? null : [userId], true);
             if (me.IsOwner)
             {
                 context.SavedLists.Remove(list);
@@ -124,20 +131,24 @@ public sealed class SavedLists : ISavedLists, IDisposable
     /// <inheritdoc />
     public async Task<bool> AddItemAsync(Guid userId, Guid listId, Guid itemId)
     {
-        if (_libraryManager.GetItemById<BaseItem>(itemId, userId) is null)
+        if (_libraryManager.GetItemById<BaseItem>(itemId, userId) is not { } saved)
         {
             return false;
         }
 
-        return await ChangeAsync(userId, listId, (_, list, _) =>
+        NotificationDraft? news = null;
+        var isDone = await ChangeAsync(userId, listId, (_, list, _) =>
         {
             if (list.Items.All(i => !i.ItemId.Equals(itemId)))
             {
                 list.Items.Add(new SavedListItem { ListId = listId, ItemId = itemId, AddedBy = userId, DateAdded = DateTime.UtcNow });
+                news = GetNews(list, userId, saved.Name, member => _libraryManager.GetItemById<BaseItem>(itemId, member) is not null);
             }
 
             return true;
         }).ConfigureAwait(false);
+        TellOthers(isDone, news);
+        return isDone;
     }
 
     /// <inheritdoc />
@@ -153,8 +164,10 @@ public sealed class SavedLists : ISavedLists, IDisposable
         });
 
     /// <inheritdoc />
-    public Task<bool> AddWishAsync(Guid userId, Guid listId, MediaTitleDto title)
-        => ChangeAsync(userId, listId, (_, list, _) =>
+    public async Task<bool> AddWishAsync(Guid userId, Guid listId, MediaTitleDto title)
+    {
+        NotificationDraft? news = null;
+        var isDone = await ChangeAsync(userId, listId, (_, list, _) =>
         {
             if (list.Wishes.All(i => i.Kind != title.Kind || i.ExternalId != title.ExternalId))
             {
@@ -169,10 +182,14 @@ public sealed class SavedLists : ISavedLists, IDisposable
                     AddedBy = userId,
                     DateAdded = DateTime.UtcNow
                 });
+                news = GetNews(list, userId, title.Title, _ => true);
             }
 
             return true;
-        });
+        }).ConfigureAwait(false);
+        TellOthers(isDone, news);
+        return isDone;
+    }
 
     /// <inheritdoc />
     public Task<bool> RemoveWishAsync(Guid userId, Guid listId, MediaRequestKind kind, int externalId)
@@ -292,6 +309,27 @@ public sealed class SavedLists : ISavedLists, IDisposable
         await NotifyAsync(people).ConfigureAwait(false);
         return true;
     }
+
+    private void TellOthers(bool isDone, NotificationDraft? news)
+    {
+        // Only once it is saved
+        if (isDone && news is not null)
+        {
+            _notifications.Add(news);
+        }
+    }
+
+    private static NotificationDraft GetNews(SavedList list, Guid userId, string? title, Func<Guid, bool> maySee)
+        => new()
+        {
+            Kind = NotificationKind.List,
+            Event = NotificationEvent.ListAdded,
+            UserIds = list.Members.Select(i => i.UserId).Where(i => !i.Equals(userId) && maySee(i)).ToList(),
+            Topic = NotificationTopics.List(list.Id),
+            ActorId = userId,
+            AddsUp = true,
+            Details = new NotificationDetails { Title = title, Place = list.Name, TargetId = list.Id }
+        };
 
     private SavedListDto ToDto(SavedList list, Guid userId)
         => new(

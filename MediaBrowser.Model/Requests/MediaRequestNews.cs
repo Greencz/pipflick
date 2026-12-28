@@ -48,5 +48,10 @@ public enum MediaRequestNews
     /// <summary>
     /// Nothing is started because the disk is nearly full. For administrators.
     /// </summary>
-    DiskFull = 8
+    DiskFull = 8,
+
+    /// <summary>
+    /// The one who asked took it back. For administrators, who then have nothing to answer any more.
+    /// </summary>
+    Cancelled = 9
 }

@@ -454,6 +454,10 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
         {
             await TellAsync(MediaRequestNews.Declined, request, [request.UserId]).ConfigureAwait(false);
         }
+        else if (GetState(request) is MediaRequestState.Waiting or MediaRequestState.OnItsWay && same.All(i => i.Id.Equals(requestId) || !IsLive(i)))
+        {
+            await TellAsync(MediaRequestNews.Cancelled, request, GetAdministrators()).ConfigureAwait(false);
+        }
 
         await RefreshAsync(GetWatchers(request.UserId)).ConfigureAwait(false);
         return MediaRemoveResult.Removed;

@@ -30,6 +30,7 @@ using Emby.Server.Implementations.Library;
 using Emby.Server.Implementations.Library.Search;
 using Emby.Server.Implementations.Library.SimilarItems;
 using Emby.Server.Implementations.Localization;
+using Emby.Server.Implementations.Notifications;
 using Emby.Server.Implementations.Playlists;
 using Emby.Server.Implementations.Plugins;
 using Emby.Server.Implementations.QuickConnect;
@@ -79,6 +80,7 @@ using MediaBrowser.Controller.Lyrics;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Controller.MediaSegments;
 using MediaBrowser.Controller.Net;
+using MediaBrowser.Controller.Notifications;
 using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Playlists;
 using MediaBrowser.Controller.Providers;
@@ -625,6 +627,14 @@ namespace Emby.Server.Implementations
             serviceCollection.AddSingleton(TimeProvider.System);
             serviceCollection.AddSingleton<WatchTogetherManager>();
             serviceCollection.AddSingleton<IWatchTogetherManager>(services => services.GetRequiredService<WatchTogetherManager>());
+
+            serviceCollection.AddSingleton<PushKeys>();
+            serviceCollection.AddSingleton<PushSender>();
+            serviceCollection.AddSingleton<IPushSender>(services => services.GetRequiredService<PushSender>());
+            serviceCollection.AddSingleton<PushOutbox>();
+            serviceCollection.AddSingleton<IPushDevices, PushDevices>();
+            serviceCollection.AddSingleton<NotificationCenter>();
+            serviceCollection.AddSingleton<INotifications>(services => services.GetRequiredService<NotificationCenter>());
 
             serviceCollection.AddSingleton<IFriends, Friends>();
             serviceCollection.AddSingleton<ISavedLists, SavedLists>();

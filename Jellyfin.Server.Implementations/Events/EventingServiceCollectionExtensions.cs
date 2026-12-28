@@ -35,6 +35,7 @@ namespace Jellyfin.Server.Implementations.Events
             collection.AddScoped<IEventConsumer<LyricDownloadFailureEventArgs>, LyricDownloadFailureLogger>();
             collection.AddScoped<IEventConsumer<SubtitleDownloadFailureEventArgs>, SubtitleDownloadFailureLogger>();
             collection.AddScoped<IEventConsumer<MediaRequestNewsEventArgs>, MediaRequestNewsNotifier>();
+            collection.AddScoped<IEventConsumer<MediaRequestNewsEventArgs>, MediaRequestNewsRecorder>();
 
             // Security consumers
             collection.AddScoped<IEventConsumer<AuthenticationRequestEventArgs>, AuthenticationFailedLogger>();

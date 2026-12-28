@@ -24,6 +24,36 @@ Needed: about 3 GB free for the image, and as much again as Jellyfin's settings 
 
 Try it for a few days. What you watch in one is not known to the other.
 
+## From outside, and messages to phones
+
+At home `http://<address of the NAS>:8097` is enough. Browsers only allow messages to a phone or computer while PipFlick is closed at a **safe address that begins with https**. The same address also works away from home. This guide makes one like `https://flick.example.com` with a Cloudflare tunnel, so that no port has to be opened on the router. Needed: a domain that is at Cloudflare.
+
+**Know this first.** Cloudflare's [terms](https://www.cloudflare.com/service-specific-terms-application-services/) limit sending video through the plans that are not Enterprise, and a tunnel with a public address counts. Many people do it at home, but Cloudflare may slow it down or switch it off. The sure ways are a private network such as Tailscale, or a reverse proxy of your own with a certificate and an open port. PipFlick works the same with them: steps 3 and 4 below apply to a proxy too.
+
+1. **Make the tunnel.** In the Cloudflare dashboard open Networking, Tunnels, Create Tunnel, and give it a name. It shows a command with a long token. The token is a password: whoever has it can take over the tunnel. On the NAS run
+   ```sh
+   docker run -d --name cloudflared --restart unless-stopped cloudflare/cloudflared:latest tunnel --no-autoupdate run --token <TOKEN>
+   ```
+   After a moment the tunnel says **Healthy**. If not, something blocks port 7844 on the way out.
+2. **Give it the address.** In the tunnel open Routes, Add route, Published application. Subdomain `flick`, your domain, and as the service `http://<address of the NAS>:8097`. Not `localhost`: inside its container that is the tunnel itself. Cloudflare adds the DNS entry.
+3. **Tell PipFlick who stands in front.** Otherwise it takes everybody for somebody at home. Turn off Wi-Fi on a phone, open the new address and sign in. At home open Dashboard, Activity and look at the address of that sign-in. If it begins with `172.`, `10.` or `192.168.`, it is the tunnel: write exactly this address into Dashboard, Networking, **Known proxies**, save, and restart PipFlick. Sign in from the phone again: now a different, public address is shown.
+4. **Leave these off** at Cloudflare for this address:
+   - A login page of Cloudflare in front of it (Access). Apps and messages cannot get past it. PipFlick has its own sign-in, and nobody gets in without an account.
+   - Rocket Loader (Speed, Settings). It changes the order in which the page loads.
+   - A rule that caches everything.
+
+   WebSockets have to stay **on** (Network). Watching together, chat and the bell need them.
+
+**Does it work?** All of this from a phone without Wi-Fi:
+
+- [ ] `https://flick.example.com` opens and you can sign in.
+- [ ] A film plays.
+- [ ] Bell, Settings, **Turn on messages here**, then **Send me a test**: the message shows up. On an iPhone or iPad put PipFlick on the home screen first (Share, Add to Home Screen) and open it from there. It needs iOS 16.4 or newer.
+- [ ] Close PipFlick and have a friend invite you to watch something. The invitation arrives.
+- [ ] While PipFlick is open, a new friend request moves the number at the bell at once, without loading the page again. That shows that WebSockets come through.
+
+The server makes the keys for these messages itself and keeps them in `push-keys` in its data folder. Don't give that file to anybody. Without it, or with a new one, everybody only has to open PipFlick once and the messages go on.
+
 ## Making it the only one
 
 Stop the Jellyfin container and give PipFlick its port. Keep the old container and its settings folder until you are sure.

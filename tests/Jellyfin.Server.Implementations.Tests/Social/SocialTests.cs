@@ -10,6 +10,7 @@ using Jellyfin.Server.Implementations.Tests.Item;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Notifications;
 using MediaBrowser.Controller.Session;
 using MediaBrowser.Model.Requests;
 using MediaBrowser.Model.Session;
@@ -27,6 +28,7 @@ public sealed class SocialTests : SqliteDbTestFixture
     private readonly Guid _film = Guid.NewGuid();
     private readonly Guid _series = Guid.NewGuid();
     private readonly List<(Guid User, SocialUpdate Update)> _told = [];
+    private readonly Mock<INotifications> _notifications = new();
     private readonly Friends _friends;
     private readonly SavedLists _lists;
 
@@ -51,8 +53,8 @@ public sealed class SocialTests : SqliteDbTestFixture
         var library = new Mock<ILibraryManager>();
         library.Setup(m => m.GetItemById<BaseItem>(It.IsIn(_film, _series), It.IsAny<Guid>())).Returns(new Movie());
 
-        _friends = new Friends(CreateDbContextFactory(), users.Object, sessions.Object);
-        _lists = new SavedLists(CreateDbContextFactory(), _friends, users.Object, library.Object, sessions.Object);
+        _friends = new Friends(CreateDbContextFactory(), users.Object, sessions.Object, _notifications.Object);
+        _lists = new SavedLists(CreateDbContextFactory(), _friends, users.Object, library.Object, sessions.Object, _notifications.Object);
     }
 
     [Fact]

@@ -9,6 +9,7 @@ using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Server.Implementations.Tests.Item;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Notifications;
 using MediaBrowser.Controller.Session;
 using MediaBrowser.Controller.Social;
 using MediaBrowser.Controller.SyncPlay;
@@ -35,6 +36,7 @@ public sealed class WatchTogetherManagerTests : SqliteDbTestFixture
     private readonly Mock<IUserManager> _users = new();
     private readonly Mock<ILibraryManager> _library = new();
     private readonly Mock<IFriends> _friends = new();
+    private readonly Mock<INotifications> _notifications = new();
 
     private SyncPlayManager _live;
     private WatchTogetherManager _manager;
@@ -329,7 +331,7 @@ public sealed class WatchTogetherManagerTests : SqliteDbTestFixture
             .Callback((string _, GroupUpdate<PlayQueueUpdate> update, CancellationToken _) => _playlistItemId = update.Data.Playlist.Count > 0 ? update.Data.Playlist[0].PlaylistItemId : Guid.Empty)
             .Returns(Task.CompletedTask);
         var live = new SyncPlayManager(NullLoggerFactory.Instance, _users.Object, _sessions.Object, _library.Object);
-        var manager = new WatchTogetherManager(CreateDbContextFactory(), live, _sessions.Object, _users.Object, _library.Object, _friends.Object, NullLogger<WatchTogetherManager>.Instance);
+        var manager = new WatchTogetherManager(CreateDbContextFactory(), live, _sessions.Object, _users.Object, _library.Object, _friends.Object, _notifications.Object, NullLogger<WatchTogetherManager>.Instance);
         return (live, manager);
     }
 

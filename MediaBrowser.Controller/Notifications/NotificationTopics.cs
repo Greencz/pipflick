@@ -1,0 +1,73 @@
+using System;
+using System.Globalization;
+using Jellyfin.Database.Implementations.Enums;
+
+namespace MediaBrowser.Controller.Notifications;
+
+/// <summary>
+/// What notifications are about. Only the latest one about the same is kept unread.
+/// </summary>
+public static class NotificationTopics
+{
+    /// <summary>
+    /// A group that starts or invites.
+    /// </summary>
+    /// <param name="groupId">The id of the group.</param>
+    /// <returns>The topic.</returns>
+    public static string Group(Guid groupId) => Name("group", groupId);
+
+    /// <summary>
+    /// The chat of a group.
+    /// </summary>
+    /// <param name="groupId">The id of the group.</param>
+    /// <returns>The topic.</returns>
+    public static string Chat(Guid groupId) => Name("chat", groupId);
+
+    /// <summary>
+    /// A friendship.
+    /// </summary>
+    /// <param name="userId">The id of the other one.</param>
+    /// <returns>The topic.</returns>
+    public static string Friend(Guid userId) => Name("friend", userId);
+
+    /// <summary>
+    /// A shared list.
+    /// </summary>
+    /// <param name="listId">The id of the list.</param>
+    /// <returns>The topic.</returns>
+    public static string List(Guid listId) => Name("list", listId);
+
+    /// <summary>
+    /// The new episodes of a series.
+    /// </summary>
+    /// <param name="seriesId">The id of the series.</param>
+    /// <returns>The topic.</returns>
+    public static string Episodes(Guid seriesId) => Name("episodes", seriesId);
+
+    /// <summary>
+    /// Something a person asked for.
+    /// </summary>
+    /// <param name="kind">Whether it is a film or a series.</param>
+    /// <param name="externalId">Its number at TMDB or TheTVDB.</param>
+    /// <returns>The topic.</returns>
+    public static string Request(MediaRequestKind kind, int externalId) => Name("request", kind, externalId);
+
+    /// <summary>
+    /// The same for administrators, about what others asked for.
+    /// </summary>
+    /// <param name="kind">Whether it is a film or a series.</param>
+    /// <param name="externalId">Its number at TMDB or TheTVDB.</param>
+    /// <returns>The topic.</returns>
+    public static string Asked(MediaRequestKind kind, int externalId) => Name("asked", kind, externalId);
+
+    /// <summary>
+    /// The disk.
+    /// </summary>
+    /// <param name="kind">Whether it is the one for films or for series.</param>
+    /// <returns>The topic.</returns>
+    public static string Disk(MediaRequestKind kind) => string.Create(CultureInfo.InvariantCulture, $"disk:{kind}");
+
+    private static string Name(string what, Guid id) => string.Create(CultureInfo.InvariantCulture, $"{what}:{id:N}");
+
+    private static string Name(string what, MediaRequestKind kind, int id) => string.Create(CultureInfo.InvariantCulture, $"{what}:{kind}:{id}");
+}

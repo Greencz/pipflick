@@ -8,6 +8,7 @@ using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Enums;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Notifications;
 using MediaBrowser.Controller.Session;
 using MediaBrowser.Controller.Social;
 using MediaBrowser.Model.Session;
@@ -25,6 +26,7 @@ public sealed class Friends : IFriends, IDisposable
     private readonly IDbContextFactory<JellyfinDbContext> _dbProvider;
     private readonly IUserManager _userManager;
     private readonly ISessionManager _sessionManager;
+    private readonly INotifications _notifications;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="Friends"/> class.
@@ -32,11 +34,13 @@ public sealed class Friends : IFriends, IDisposable
     /// <param name="dbProvider">The database context factory.</param>
     /// <param name="userManager">The user manager.</param>
     /// <param name="sessionManager">The session manager.</param>
-    public Friends(IDbContextFactory<JellyfinDbContext> dbProvider, IUserManager userManager, ISessionManager sessionManager)
+    /// <param name="notifications">What people should hear about.</param>
+    public Friends(IDbContextFactory<JellyfinDbContext> dbProvider, IUserManager userManager, ISessionManager sessionManager, INotifications notifications)
     {
         _dbProvider = dbProvider;
         _userManager = userManager;
         _sessionManager = sessionManager;
+        _notifications = notifications;
     }
 
     /// <inheritdoc />
@@ -119,6 +123,17 @@ public sealed class Friends : IFriends, IDisposable
             _writeLock.Release();
         }
 
+        // Saying yes is the answer to what stands at the bell
+        _notifications.Withdraw(NotificationTopics.Friend(otherId), [userId]);
+        _notifications.Add(new NotificationDraft
+        {
+            Kind = NotificationKind.Friend,
+            Event = askedBy is null ? NotificationEvent.FriendAccepted : NotificationEvent.FriendAsked,
+            UserIds = [otherId],
+            Topic = NotificationTopics.Friend(userId),
+            ActorId = userId
+        });
+
         await NotifyAsync(userId, null).ConfigureAwait(false);
         await NotifyAsync(otherId, askedBy).ConfigureAwait(false);
         return true;
@@ -147,6 +162,8 @@ public sealed class Friends : IFriends, IDisposable
             _writeLock.Release();
         }
 
+        _notifications.Withdraw(NotificationTopics.Friend(otherId), [userId], true);
+        _notifications.Withdraw(NotificationTopics.Friend(userId), [otherId], true);
         await NotifyAsync(userId, null).ConfigureAwait(false);
         await NotifyAsync(otherId, null).ConfigureAwait(false);
         return true;

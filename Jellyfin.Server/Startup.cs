@@ -8,6 +8,7 @@ using System.Net.Mime;
 using System.Text;
 using Emby.Server.Implementations.EntryPoints;
 using Emby.Server.Implementations.Localization;
+using Emby.Server.Implementations.Notifications;
 using Emby.Server.Implementations.Requests;
 using Emby.Server.Implementations.Session;
 using Emby.Server.Implementations.SyncPlay;
@@ -129,6 +130,11 @@ namespace Jellyfin.Server
                 })
                 .ConfigurePrimaryHttpMessageHandler(defaultHttpClientHandlerDelegate);
 
+            // The addresses come from browsers and are secrets, so nothing else is called and nothing is logged
+            services.AddHttpClient(PushSender.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(10))
+                .ConfigurePrimaryHttpMessageHandler(_ => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })
+                .RemoveAllLoggers();
+
             services.AddHealthChecks()
                 .AddCheck<DbContextFactoryHealthCheck<JellyfinDbContext>>(nameof(JellyfinDbContext));
 
@@ -165,6 +171,11 @@ namespace Jellyfin.Server
             services.AddHostedService(provider => provider.GetRequiredService<MediaRequests>());
             services.AddHostedService(provider => provider.GetRequiredService<WatchTogetherManager>());
             services.AddHostedService<PlaybackHistoryRecorder>();
+            services.AddHostedService(provider => provider.GetRequiredService<PushSender>());
+            services.AddHostedService(provider => provider.GetRequiredService<PushOutbox>());
+            services.AddHostedService(provider => provider.GetRequiredService<NotificationCenter>());
+            services.AddHostedService<GroupStartWatcher>();
+            services.AddHostedService<NewEpisodeWatcher>();
         }
 
         /// <summary>
@@ -229,6 +240,12 @@ namespace Jellyfin.Server
                             if (Path.GetFileName(context.File.Name).Equals("index.html", StringComparison.Ordinal))
                             {
                                 context.Context.Response.Headers.CacheControl = new StringValues("no-cache");
+                            }
+
+                            // An old one kept by a cache in between would go on showing messages the old way
+                            if (Path.GetFileName(context.File.Name).Equals("serviceworker.js", StringComparison.Ordinal))
+                            {
+                                context.Context.Response.Headers.CacheControl = new StringValues("no-store");
                             }
                         }
                     });

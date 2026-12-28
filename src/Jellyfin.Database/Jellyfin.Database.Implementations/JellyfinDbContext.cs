@@ -154,6 +154,21 @@ public class JellyfinDbContext(DbContextOptions<JellyfinDbContext> options, ILog
     public DbSet<HiddenTitle> HiddenTitles => Set<HiddenTitle>();
 
     /// <summary>
+    /// Gets the <see cref="DbSet{TEntity}"/> containing what people should hear about.
+    /// </summary>
+    public DbSet<UserNotification> UserNotifications => Set<UserNotification>();
+
+    /// <summary>
+    /// Gets the <see cref="DbSet{TEntity}"/> containing what people want to hear about.
+    /// </summary>
+    public DbSet<NotificationSettings> NotificationSettings => Set<NotificationSettings>();
+
+    /// <summary>
+    /// Gets the <see cref="DbSet{TEntity}"/> containing the browsers that show messages while the app is closed.
+    /// </summary>
+    public DbSet<PushDevice> PushDevices => Set<PushDevice>();
+
+    /// <summary>
     /// Gets the <see cref="DbSet{TEntity}"/> containing the user data.
     /// </summary>
     public DbSet<UserData> UserData => Set<UserData>();
