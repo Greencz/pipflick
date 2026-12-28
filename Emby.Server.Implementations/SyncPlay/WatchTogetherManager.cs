@@ -31,6 +31,16 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
     /// </summary>
     private const double FinishedShare = 0.95;
 
+    /// <summary>
+    /// With less than this on the device, the next hiccup of the connection stops the film.
+    /// </summary>
+    private const double LowBufferSeconds = 3;
+
+    /// <summary>
+    /// A conversion that is this close to the picture is what the picture waits for.
+    /// </summary>
+    private const double SlowConversionSeconds = 10;
+
     private readonly Channel<WatchGroupSnapshot> _changes = Channel.CreateUnbounded<WatchGroupSnapshot>(new UnboundedChannelOptions { SingleReader = true });
     private readonly SemaphoreSlim _writeLock = new(1, 1);
 
@@ -191,6 +201,30 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
         });
 
     /// <inheritdoc />
+    public async Task<bool> ReportStatusAsync(SessionInfo session, WatchStatusDto status, bool isBehind, double bufferedSeconds)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(status);
+
+        if (_syncPlayManager.GetWatchGroupId(session.Id) is not { } groupId
+            || _syncPlayManager.GetWatchGroup(groupId) is not { } live)
+        {
+            return false;
+        }
+
+        status.UserId = session.UserId;
+        status.DeviceName = session.DeviceName;
+        var isConverted = session.PlayState?.PlayMethod is PlayMethod.Transcode or PlayMethod.DirectStream;
+        status.Reason = GetDelayReason(status, isBehind, bufferedSeconds, isConverted, session.TranscodingInfo, session.NowPlayingItem?.RunTimeTicks);
+        await _sessionManager.SendMessageToUserSessions(
+            live.ConnectedUsers.ToList(),
+            SessionMessageType.WatchTogether,
+            new WatchTogetherUpdate(groupId, status),
+            CancellationToken.None).ConfigureAwait(false);
+        return true;
+    }
+
+    /// <inheritdoc />
     public override void Dispose()
     {
         _syncPlayManager.WatchGroupChanged -= OnWatchGroupChanged;
@@ -213,6 +247,52 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
                 _logger.LogError(ex, "Could not save what group {GroupId} is watching", snapshot.GroupId);
             }
         }
+    }
+
+    /// <summary>
+    /// Finds out what holds a device up. Internal for the tests.
+    /// </summary>
+    /// <param name="status">Where the device is.</param>
+    /// <param name="isBehind">Whether it is behind the group.</param>
+    /// <param name="bufferedSeconds">How many seconds of the film are already on the device.</param>
+    /// <param name="isConverted">Whether the server converts the film for this device.</param>
+    /// <param name="conversion">How far that is, or null while nothing came out of it.</param>
+    /// <param name="runTimeTicks">The length of the film.</param>
+    /// <returns>The reason.</returns>
+    internal static WatchDelayReason GetDelayReason(WatchStatusDto status, bool isBehind, double bufferedSeconds, bool isConverted, TranscodingInfo? conversion, long? runTimeTicks)
+    {
+        if (!status.IsStalled && !isBehind)
+        {
+            return WatchDelayReason.None;
+        }
+
+        if (bufferedSeconds >= LowBufferSeconds)
+        {
+            // Enough is there. Whoever still stands still has a slow device, the others are catching up.
+            return status.IsStalled ? WatchDelayReason.Device : WatchDelayReason.None;
+        }
+
+        if (!isConverted)
+        {
+            return WatchDelayReason.Connection;
+        }
+
+        if (conversion?.CompletionPercentage is not { } share)
+        {
+            return WatchDelayReason.Server;
+        }
+
+        // The conversion stops by itself when it is far enough ahead, so being close means it is slow
+        if (share < 100 && runTimeTicks is { } length)
+        {
+            var aheadSeconds = TimeSpan.FromTicks((long)(length * share / 100) - status.PositionTicks).TotalSeconds;
+            if (aheadSeconds < SlowConversionSeconds)
+            {
+                return WatchDelayReason.Server;
+            }
+        }
+
+        return WatchDelayReason.Connection;
     }
 
     private static void AddMember(WatchGroup group, Guid userId, Guid? invitedBy)

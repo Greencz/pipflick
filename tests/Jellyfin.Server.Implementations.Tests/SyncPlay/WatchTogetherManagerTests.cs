@@ -204,6 +204,48 @@ public sealed class WatchTogetherManagerTests : SqliteDbTestFixture
         Assert.Equal(!keepsPlaying, commands.Contains(SendCommandType.Pause));
     }
 
+    [Fact]
+    public async Task Status_ReachesOnlyThoseWhoAreWatching()
+    {
+        var group = await _manager.CreateGroupAsync(_anna.Id, [_ben.Id, _carl.Id]);
+        var anna = Session(_anna);
+        Assert.False(await _manager.ReportStatusAsync(anna, new WatchStatusDto(), false, 0));
+
+        await _manager.ConnectAsync(anna, group.Id);
+        await _manager.ConnectAsync(Session(_ben), group.Id);
+        var told = new List<(List<Guid> Users, WatchTogetherUpdate Update)>();
+        _sessions
+            .Setup(m => m.SendMessageToUserSessions(It.IsAny<List<Guid>>(), SessionMessageType.WatchTogether, It.IsAny<WatchTogetherUpdate>(), It.IsAny<CancellationToken>()))
+            .Callback((List<Guid> users, SessionMessageType _, WatchTogetherUpdate update, CancellationToken _) => told.Add((users, update)))
+            .Returns(Task.CompletedTask);
+
+        Assert.True(await _manager.ReportStatusAsync(anna, new WatchStatusDto { PositionTicks = _hour }, false, 20));
+
+        var (receivers, message) = Assert.Single(told);
+        Assert.Equal(new[] { _anna.Id, _ben.Id }.Order(), receivers.Order());
+        Assert.Equal(group.Id, message.GroupId);
+        Assert.Equal(_anna.Id, message.Status!.UserId);
+        Assert.Equal(_hour, message.Status.PositionTicks);
+    }
+
+    [Theory]
+    [InlineData(false, false, 0, null, WatchDelayReason.None)]
+    [InlineData(true, true, 0.5, null, WatchDelayReason.Connection)]
+    [InlineData(false, true, 1, null, WatchDelayReason.Connection)]
+    [InlineData(false, true, 30, null, WatchDelayReason.None)]
+    [InlineData(true, true, 30, null, WatchDelayReason.Device)]
+    [InlineData(true, true, 0, 0.0, WatchDelayReason.Server)]
+    [InlineData(true, true, 0, 50.05, WatchDelayReason.Server)]
+    [InlineData(true, true, 0, 60.0, WatchDelayReason.Connection)]
+    [InlineData(true, true, 0, 100.0, WatchDelayReason.Connection)]
+    public void DelayReason_TellsTheConnectionFromTheServer(bool isStalled, bool isBehind, double bufferedSeconds, double? converted, WatchDelayReason expected)
+    {
+        var status = new WatchStatusDto { PositionTicks = _hour, IsStalled = isStalled };
+        var conversion = converted is null or 0 ? null : new TranscodingInfo { CompletionPercentage = converted };
+
+        Assert.Equal(expected, WatchTogetherManager.GetDelayReason(status, isBehind, bufferedSeconds, converted is not null, conversion, 2 * _hour));
+    }
+
     protected override void Dispose(bool disposing)
     {
         _manager.Dispose();

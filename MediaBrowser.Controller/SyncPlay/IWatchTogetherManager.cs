@@ -69,4 +69,14 @@ public interface IWatchTogetherManager
     /// <param name="groupId">The id of the group.</param>
     /// <returns>Whether the user was in the group.</returns>
     Task<bool> LeaveAsync(Guid userId, Guid groupId);
+
+    /// <summary>
+    /// Tells the others who are watching where a device is, and what holds it up.
+    /// </summary>
+    /// <param name="session">The session of the device.</param>
+    /// <param name="status">Where it is.</param>
+    /// <param name="isBehind">Whether it is behind the group.</param>
+    /// <param name="bufferedSeconds">How many seconds of the film are already on the device.</param>
+    /// <returns>Whether the device is watching with a group.</returns>
+    Task<bool> ReportStatusAsync(SessionInfo session, WatchStatusDto status, bool isBehind, double bufferedSeconds);
 }

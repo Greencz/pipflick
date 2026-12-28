@@ -129,5 +129,29 @@ public class WatchTogetherController : BaseJellyfinApiController
     public async Task<ActionResult> LeaveWatchGroup([FromRoute, Required] Guid groupId)
         => Answer(await _watchTogetherManager.LeaveAsync(User.GetUserId(), groupId).ConfigureAwait(false));
 
+    /// <summary>
+    /// Tells the others who are watching where this device is in the film.
+    /// </summary>
+    /// <param name="request">Where it is.</param>
+    /// <response code="204">Passed on.</response>
+    /// <response code="404">This device is not watching with a group.</response>
+    /// <returns>A <see cref="NoContentResult"/>.</returns>
+    [HttpPost("Status")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult> ReportWatchStatus([FromBody, Required] WatchTogetherStatusDto request)
+    {
+        var session = await RequestHelpers.GetSession(_sessionManager, _userManager, HttpContext).ConfigureAwait(false);
+        var status = new WatchStatusDto
+        {
+            Key = request.Key,
+            PositionTicks = request.PositionTicks,
+            When = request.When.ToUniversalTime(),
+            IsPlaying = request.IsPlaying,
+            IsStalled = request.IsStalled
+        };
+        return Answer(await _watchTogetherManager.ReportStatusAsync(session, status, request.IsBehind, request.BufferedSeconds).ConfigureAwait(false));
+    }
+
     private ActionResult Answer(bool found) => found ? NoContent() : NotFound();
 }
