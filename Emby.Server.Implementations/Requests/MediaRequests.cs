@@ -38,6 +38,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
     private static readonly TimeSpan _retryEvery = TimeSpan.FromSeconds(30);
 
     private readonly SemaphoreSlim _writeLock = new(1, 1);
+    private readonly SemaphoreSlim _lookNow = new(0);
     private readonly AsyncKeyedLocker<(MediaRequestKind Kind, int ExternalId)> _titleLocks = new();
     private readonly ConcurrentDictionary<(MediaRequestKind Kind, int ExternalId), (DateTime Date, TitleNow Title)> _titles = new();
     private readonly IDbContextFactory<JellyfinDbContext> _dbProvider;
@@ -125,7 +126,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
             var seasonsHere = CountSeasons(media.Kind, item);
             if (item is null || seasonsHere < media.Seasons.Count)
             {
-                items.Add(wishes.Describe(media, item?.Id, seasonsHere, null));
+                items.Add(wishes.Describe(media, item?.Id, seasonsHere, media.DateOut));
             }
         }
 
@@ -169,7 +170,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
             return null;
         }
 
-        return new MediaTitleDto(kind, externalId, media.Title, media.Year, media.PosterUrl, _library.Find([media]).GetValueOrDefault(media)?.Id);
+        return new MediaTitleDto(kind, externalId, media.Title, media.Year, media.PosterUrl, _library.Find([media]).GetValueOrDefault(media)?.Id, media.Overview, media.DateOut);
     }
 
     /// <inheritdoc />
@@ -239,7 +240,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
                 Step = status.Step,
                 Progress = status.Progress,
                 MinutesLeft = status.MinutesLeft,
-                Problem = state == MediaRequestState.Waiting ? request.Problem : status.Problem,
+                Problem = state == MediaRequestState.Waiting ? GetWaitingProblem(request) : status.Problem,
                 ProblemDetail = isAdministrator ? status.Detail : null,
                 DateOut = status.DateOut,
                 EpisodesHere = here,
@@ -313,6 +314,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
             {
                 return wanted.Count == 0 ? MediaAskOutcome.NotFound
                     : wanted.Any(i => i.State == MediaRequestState.OnItsWay) ? MediaAskOutcome.OnItsWay
+                    : wanted.Any(i => i.Problem == MediaRequestProblem.NoSpace) ? MediaAskOutcome.WaitsForSpace
                     : wanted.Any(i => i.State == MediaRequestState.Waiting) ? MediaAskOutcome.WaitsForAnswer
                     : MediaAskOutcome.AlreadyHere;
             }
@@ -581,12 +583,19 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
     }
 
     /// <inheritdoc />
-    public void SaveSettings(MediaRequestsOptions options) => _configurationManager.SaveConfiguration(MediaRequestsOptions.ConfigurationKey, options);
+    public void SaveSettings(MediaRequestsOptions options)
+    {
+        _configurationManager.SaveConfiguration(MediaRequestsOptions.ConfigurationKey, options);
+
+        // What waits may be allowed now
+        _lookNow.Release();
+    }
 
     /// <inheritdoc />
     public override void Dispose()
     {
         _writeLock.Dispose();
+        _lookNow.Dispose();
         _titleLocks.Dispose();
         base.Dispose();
     }
@@ -606,23 +615,10 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
         }
 
         await _lists.FillWishesAsync(_library.Find).ConfigureAwait(false);
-        if (Options.NeedsApproval)
+        var waiting = await ReadAsync(all => all.Where(i => i.DateApproved == null && i.DateDeclined == null)).ConfigureAwait(false);
+        foreach (var sameKind in waiting.Reverse().GroupBy(i => i.Kind))
         {
-            return;
-        }
-
-        // One after the other, because every download takes some of the room
-        var held = await ReadAsync(all => all.Where(i => i.DateApproved == null && i.DateDeclined == null && i.Problem == MediaRequestProblem.NoSpace)).ConfigureAwait(false);
-        foreach (var next in held.Reverse().DistinctBy(i => i.Kind))
-        {
-            try
-            {
-                await ApproveAsync(next.Id, cancellationToken).ConfigureAwait(false);
-            }
-            catch (ConnectedAppException ex)
-            {
-                _logger.LogDebug("{App} did not answer: {Problem}", MediaDownloader.AppFor(next.Kind), ex.Message);
-            }
+            await StartWaitingAsync(sameKind, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -638,11 +634,11 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        using var timer = new PeriodicTimer(_lookEvery);
         try
         {
-            while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false))
+            while (true)
             {
+                await _lookNow.WaitAsync(_lookEvery, stoppingToken).ConfigureAwait(false);
                 try
                 {
                     await LookAsync(stoppingToken).ConfigureAwait(false);
@@ -736,10 +732,12 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
         {
             var known = counts.TryGetValue(number, out var season);
             var count = here?.Count(i => i.Season == number) ?? 0;
+            var asked = mine.Where(i => IsWaitedFor(i, number)).ToList();
             var state = known && season.Episodes > 0 && count >= season.Episodes
                 ? MediaRequestState.Arrived
-                : mine.Where(i => IsWaitedFor(i, number)).Select(GetState).DefaultIfEmpty(MediaRequestState.None).Max();
-            return new SeasonDto(number, known ? season.Episodes : null, count, known ? season.DateOut : null, state);
+                : asked.Select(GetState).DefaultIfEmpty(MediaRequestState.None).Max();
+            var problem = state == MediaRequestState.Waiting ? asked.Select(GetWaitingProblem).Max() : MediaRequestProblem.None;
+            return new SeasonDto(number, known ? season.Episodes : null, count, known ? season.DateOut : null, state, problem);
         }).ToList();
 
         static bool IsWaitedFor(MediaRequest request, int season)
@@ -829,6 +827,48 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
                 known.SeasonsTurnedOn = SeasonNumbers.Format((SeasonNumbers.Parse(known.SeasonsTurnedOn) ?? []).Where(wanted.Contains));
             }
         }).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Starts what waits for an answer that nobody has to give any more, or for room that is there now.
+    /// </summary>
+    private async Task StartWaitingAsync(IEnumerable<MediaRequest> sameKind, CancellationToken cancellationToken)
+    {
+        var hasTriedRoom = false;
+        foreach (var next in sameKind)
+        {
+            // Those go one after the other, because every download takes some of the room
+            var isHeld = next.Problem == MediaRequestProblem.NoSpace;
+            if (isHeld && hasTriedRoom)
+            {
+                continue;
+            }
+
+            try
+            {
+                using var titleLock = await _titleLocks.LockAsync((next.Kind, next.ExternalId), cancellationToken).ConfigureAwait(false);
+
+                // Somebody may have answered in the meantime
+                if (await FindAsync(next.Id).ConfigureAwait(false) is not { } request || GetState(request) != MediaRequestState.Waiting)
+                {
+                    continue;
+                }
+
+                var outcome = await ApproveLockedAsync(next.Id, IsAdministrator(next.UserId), cancellationToken).ConfigureAwait(false);
+                hasTriedRoom |= isHeld && outcome != MediaAskOutcome.WaitsForAnswer;
+                if (outcome == MediaAskOutcome.WaitsForSpace && !isHeld)
+                {
+                    await UpdateAsync(next.Id, i => i.Problem = MediaRequestProblem.NoSpace).ConfigureAwait(false);
+                    await RefreshAsync(GetWatchers(next.UserId)).ConfigureAwait(false);
+                }
+            }
+            catch (ConnectedAppException ex)
+            {
+                // The others would not get an answer either
+                _logger.LogDebug("{App} did not answer: {Problem}", MediaDownloader.AppFor(next.Kind), ex.Message);
+                return;
+            }
+        }
     }
 
     private async Task<MediaAskOutcome> ApproveLockedAsync(Guid requestId, bool isAnswered, CancellationToken cancellationToken)
@@ -1131,8 +1171,14 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
         var all = await ReadAsync(all => all.Where(i => i.DateDeclined == null || i.UserId.Equals(userId))).ConfigureAwait(false);
         var visible = await GetVisibleAsync(userId, all).ConfigureAwait(false);
         var names = all.Select(i => i.UserId).Distinct().ToDictionary(i => i, i => _userManager.GetUserById(i)?.Username ?? string.Empty);
-        return new Wishes(userId, IsAdministrator(userId), all, visible, names, await GetProgressAsync(cancellationToken).ConfigureAwait(false));
+        return new Wishes(userId, IsAdministrator(userId), all, visible, names, GetWaitingProblem, await GetProgressAsync(cancellationToken).ConfigureAwait(false));
     }
+
+    /// <summary>
+    /// Gets why a request waits, apart from the answer of an administrator. Once that is needed, room alone does not start it.
+    /// </summary>
+    private MediaRequestProblem GetWaitingProblem(MediaRequest request)
+        => GetState(request) != MediaRequestState.Waiting || (Options.NeedsApproval && !IsAdministrator(request.UserId)) ? MediaRequestProblem.None : request.Problem;
 
     // Those who may see what somebody asks for
     private IEnumerable<Guid> GetWatchers(Guid userId) => GetAdministrators().Concat(_friends.GetFriendIds(userId)).Append(userId).Distinct();

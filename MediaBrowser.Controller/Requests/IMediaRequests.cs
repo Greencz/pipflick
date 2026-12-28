@@ -35,7 +35,7 @@ public interface IMediaRequests
     Task<MediaDiscoverDto> DiscoverAsync(Guid userId, MediaRequestKind kind, MediaDiscoverList list, int? genre, int page, string? language, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Gets what a film or series is called.
+    /// Gets what a film or series is called and what it is about.
     /// </summary>
     /// <param name="kind">Whether it is a film or a series.</param>
     /// <param name="externalId">The number at TMDB or TheTVDB.</param>
@@ -135,7 +135,7 @@ public interface IMediaRequests
     Task<MediaRequestsSettingsDto> GetSettingsAsync(CancellationToken cancellationToken);
 
     /// <summary>
-    /// Changes how requests are treated. Requests that wait for an answer still wait for it afterwards.
+    /// Changes how requests are treated. Once nobody has to be asked any more, what waits for an answer starts by itself.
     /// </summary>
     /// <param name="options">How requests are treated.</param>
     void SaveSettings(MediaRequestsOptions options);

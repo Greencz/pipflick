@@ -74,6 +74,32 @@ public class RequestsController : BaseJellyfinApiController
         => await _requests.DiscoverAsync(User.GetUserId(), kind, list, genre, page, language, HttpContext.RequestAborted).ConfigureAwait(false);
 
     /// <summary>
+    /// Gets what a film is about that may not be here.
+    /// </summary>
+    /// <param name="externalId">The number of the film at TMDB.</param>
+    /// <response code="200">Film returned.</response>
+    /// <response code="404">There is no such film.</response>
+    /// <response code="502">Radarr did not answer.</response>
+    /// <returns>The film.</returns>
+    [HttpGet("Movie/{externalId}")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult<MediaTitleDto>> GetRequestableMovie([FromRoute, Required] int externalId)
+    {
+        try
+        {
+            // Whether it is in the library is not for everybody to know
+            var title = await _requests.FindAsync(MediaRequestKind.Movie, externalId, HttpContext.RequestAborted).ConfigureAwait(false);
+            return title is null ? NotFound() : title with { ItemId = null };
+        }
+        catch (ConnectedAppException ex)
+        {
+            return Explain(ex);
+        }
+    }
+
+    /// <summary>
     /// Gets the seasons of a series and which of them are here.
     /// </summary>
     /// <param name="externalId">The number of the series at TheTVDB.</param>

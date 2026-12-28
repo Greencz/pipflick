@@ -121,8 +121,7 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
         var request = Assert.Single(await GetAsync(_owner));
         Assert.Equal(("anna", MediaRequestState.Waiting), (request.UserName, request.State));
 
-        // Turning the switch off neither loses nor approves what waits
-        _requests.SaveSettings(new MediaRequestsOptions { NeedsApproval = false });
+        // Looking around does not answer for the owner
         await _requests.LookAsync(CancellationToken.None);
         Assert.Equal(MediaRequestState.Waiting, Assert.Single(await GetAsync(_owner)).State);
         Assert.Empty(_apps.Sent);
@@ -136,6 +135,74 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
         // A second yes does not download it twice
         Assert.Equal(MediaAskOutcome.OnItsWay, await _requests.ApproveAsync(request.Id, CancellationToken.None));
         Assert.Single(_apps.Sent);
+    }
+
+    [Fact]
+    public async Task AskMeFirst_TurnedOff_StartsWhatWaits()
+    {
+        _options.NeedsApproval = true;
+        await AskAsync(_anna);
+        await _requests.DeclineAsync(_owner.Id, Assert.Single(await GetAsync(_anna)).Id, "No", false, CancellationToken.None);
+        await AskAsync(_ben);
+        await AskShowAsync(_ben, 1);
+        await _requests.StartAsync(CancellationToken.None);
+        _requests.SaveSettings(new MediaRequestsOptions { NeedsApproval = false });
+
+        // Nobody has to wait for the next look, which comes once a minute
+        for (var i = 0; i < 100 && (await GetAsync(_ben)).Any(request => request.State == MediaRequestState.Waiting); i++)
+        {
+            await Task.Delay(100, TestContext.Current.CancellationToken);
+        }
+
+        await _requests.StopAsync(CancellationToken.None);
+        var all = await GetAsync(_ben);
+        Assert.Equal(2, all.Count);
+        Assert.All(all, i => Assert.Equal((MediaRequestState.OnItsWay, true), (i.State, i.IsNews)));
+        Assert.Equal(2, _news.Count(i => i.News == MediaRequestNews.Approved && i.UserIds.Contains(_ben.Id)));
+        Assert.Equal(["/api/v3/movie", "/api/v3/series"], _apps.Sent.Select(i => i.Path).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task AskMeFirst_TurnedOff_LeavesDeclinedAlone()
+    {
+        _options.NeedsApproval = true;
+        await AskAsync(_anna);
+        await _requests.DeclineAsync(_owner.Id, Assert.Single(await GetAsync(_anna)).Id, "No", false, CancellationToken.None);
+        _options.NeedsApproval = false;
+        await _requests.LookAsync(CancellationToken.None);
+        Assert.Equal(MediaRequestState.Declined, Assert.Single(await GetAsync(_anna)).State);
+        Assert.Empty(_apps.Sent);
+    }
+
+    [Fact]
+    public async Task AskMeFirst_TurnedOffWithAFullDisk_SaysThatItWaitsForRoom()
+    {
+        _options.NeedsApproval = true;
+        _apps.FreeBytes = 1;
+        await AskAsync(_anna);
+        await AskShowAsync(_anna, 1);
+        Assert.Equal((MediaRequestState.Waiting, MediaRequestProblem.None), await SearchAsync());
+
+        _options.NeedsApproval = false;
+        await _requests.LookAsync(CancellationToken.None);
+        Assert.All(await GetAsync(_anna), i => Assert.Equal((MediaRequestState.Waiting, MediaRequestProblem.NoSpace), (i.State, i.Problem)));
+
+        // The same is said wherever the film turns up
+        Assert.Equal((MediaRequestState.Waiting, MediaRequestProblem.NoSpace), await SearchAsync());
+        var season = (await _requests.GetSeasonsAsync(_anna.Id, Show, CancellationToken.None))!.Seasons[0];
+        Assert.Equal((MediaRequestState.Waiting, MediaRequestProblem.NoSpace), (season.State, season.Problem));
+        Assert.Equal(MediaAskOutcome.WaitsForSpace, await AskShowAsync(_anna, 1));
+        Assert.Empty(_apps.Sent);
+
+        _apps.FreeBytes = 900_000_000_000;
+        await _requests.LookAsync(CancellationToken.None);
+        Assert.Equal((MediaRequestState.OnItsWay, MediaRequestProblem.None), await SearchAsync());
+
+        async Task<(MediaRequestState State, MediaRequestProblem Problem)> SearchAsync()
+        {
+            var found = await _requests.SearchAsync(_anna.Id, "metropolis", CancellationToken.None);
+            return (found.Items[0].State, found.Items[0].Problem);
+        }
     }
 
     [Fact]
@@ -219,7 +286,8 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
         _apps.FreeBytes = 900_000_000_000;
         _options.NeedsApproval = true;
         await _requests.LookAsync(CancellationToken.None);
-        Assert.Equal(MediaRequestState.Waiting, Assert.Single(await GetAsync(_anna)).State);
+        var request = Assert.Single(await GetAsync(_anna));
+        Assert.Equal((MediaRequestState.Waiting, MediaRequestProblem.None), (request.State, request.Problem));
         Assert.Equal(MediaAskOutcome.WaitsForAnswer, await _requests.RetryAsync(_anna.Id, Assert.Single(await GetAsync(_anna)).Id, CancellationToken.None));
         Assert.Empty(_apps.Sent);
     }
@@ -576,6 +644,7 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
             .Callback((Func<IReadOnlyList<(MediaRequestKind Kind, int ExternalId)>, IReadOnlyDictionary<(MediaRequestKind Kind, int ExternalId), Guid>> find) => here = find([(MediaRequestKind.Movie, Film), (MediaRequestKind.Series, Show)]))
             .Returns(Task.CompletedTask);
         Assert.Equal(("Metropolis", null), (await _requests.FindAsync(MediaRequestKind.Movie, Film, CancellationToken.None)) is { } title ? (title.Title, title.ItemId) : default);
+        Assert.Equal("A city.", (await _requests.FindAsync(MediaRequestKind.Movie, Film, CancellationToken.None))!.Overview);
         Assert.Null(await _requests.FindAsync(MediaRequestKind.Movie, 12345, CancellationToken.None));
 
         var film = AddFilmToLibrary();
@@ -690,9 +759,19 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
     {
         _apps.IsFilmOut = false;
         await AskAsync(_anna);
-        _apps.Movies[0]["digitalRelease"] = "2030-05-06T00:00:00Z";
+        Assert.Null(Assert.Single(await GetAsync(_anna)).DateOut);
+
+        // Long before a film can be had there is only the date of the cinemas
+        _apps.Movies[0]["inCinemas"] = "2030-02-03T00:00:00Z";
         var request = Assert.Single(await GetAsync(_anna));
-        Assert.Equal((MediaRequestStep.NotOutYet, new DateTime(2030, 5, 6)), (request.Step, request.DateOut));
+        Assert.Equal((MediaRequestStep.NotOutYet, new DateTime(2030, 2, 3)), (request.Step, request.DateOut));
+        _apps.Movies[0]["digitalRelease"] = "2030-05-06T00:00:00Z";
+        Assert.Equal(new DateTime(2030, 5, 6), Assert.Single(await GetAsync(_anna)).DateOut);
+
+        // It is in the cinemas, and nobody knows when it can be had
+        _apps.Movies[0].Remove("digitalRelease");
+        _apps.Movies[0]["inCinemas"] = "2020-02-03T00:00:00Z";
+        Assert.Null(Assert.Single(await GetAsync(_anna)).DateOut);
 
         await AskShowAsync(_ben, 3);
         _apps.AddEpisodes();

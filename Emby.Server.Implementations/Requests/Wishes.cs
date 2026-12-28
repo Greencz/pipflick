@@ -16,6 +16,7 @@ internal sealed record Wishes(
     IReadOnlyList<MediaRequest> All,
     IReadOnlySet<Guid> OfFriends,
     IReadOnlyDictionary<Guid, string> Names,
+    Func<MediaRequest, MediaRequestProblem> GetProblem,
     IReadOnlyDictionary<MediaRequestKind, IReadOnlyDictionary<int, int>> Progress)
 {
     /// <summary>
@@ -29,7 +30,8 @@ internal sealed record Wishes(
     public MediaSearchItemDto Describe(FoundMedia media, Guid? itemId, int seasonsHere, DateTime? dateOut)
     {
         var same = All.Where(i => i.Kind == media.Kind && i.ExternalId == media.ExternalId).ToList();
-        var state = same.Where(i => i.UserId.Equals(UserId)).Select(MediaRequests.GetState).FirstOrDefault(i => i != MediaRequestState.Arrived);
+        var mine = same.FirstOrDefault(i => i.UserId.Equals(UserId) && MediaRequests.GetState(i) != MediaRequestState.Arrived);
+        var state = mine is null ? MediaRequestState.None : MediaRequests.GetState(mine);
         var others = same.Where(i => !i.UserId.Equals(UserId) && MediaRequests.GetState(i) is MediaRequestState.Waiting or MediaRequestState.OnItsWay).ToList();
         var shown = others.Where(i => IsAdministrator || OfFriends.Contains(i.Id)).ToList();
 
@@ -51,6 +53,7 @@ internal sealed record Wishes(
             isComing,
             shown.Select(i => Names.GetValueOrDefault(i.UserId) ?? string.Empty).Where(i => i.Length > 0).Distinct().Order(StringComparer.CurrentCultureIgnoreCase).ToList(),
             isComing && Progress[media.Kind].TryGetValue(media.ExternalId, out var percent) ? percent : null,
-            dateOut);
+            dateOut,
+            mine is null ? MediaRequestProblem.None : GetProblem(mine));
     }
 }

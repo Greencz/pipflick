@@ -64,11 +64,18 @@ internal sealed record MediaStatus(
             : new MediaStatus(MediaRequestStep.Searching, Problem: MediaRequestProblem.NothingFound);
     }
 
-    // Gets when a film can be had, which is not when it comes to the cinemas.
+    // Gets when a film comes out, or null when it was shown somewhere already.
+    internal static DateTime? GetPremiere(JsonObject film)
+    {
+        var first = new[] { "inCinemas", "digitalRelease", "physicalRelease" }.Select(i => ReadDate(film[i])).Min();
+        return first > DateTime.UtcNow ? first : null;
+    }
+
+    // Gets when a film can be had, which is not when it comes to the cinemas. Long before that only the cinemas have a date.
     private static DateTime? GetReleaseDate(JsonObject film)
     {
         var dates = new[] { "digitalRelease", "physicalRelease" }.Select(i => ReadDate(film[i])).Where(i => i is not null).ToList();
-        return dates.Count > 0 ? dates.Min() : null;
+        return dates.Count > 0 ? dates.Min() : GetPremiere(film);
     }
 
     internal static DateTime? ReadDate(JsonNode? node)

@@ -24,6 +24,7 @@ public sealed class RequestsControllerTests : IClassFixture<JellyfinApplicationF
         { "GET", "Requests" },
         { "GET", "Requests/Search?term=metropolis" },
         { "GET", "Requests/Series/371980" },
+        { "GET", "Requests/Movie/19" },
         { "GET", "Requests/Settings" },
         { "GET", "Requests/Discover?kind=Movie" },
         { "POST", _request + "/Hidden?isHidden=true" },

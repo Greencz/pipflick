@@ -21,6 +21,7 @@ namespace MediaBrowser.Model.Requests;
 /// <param name="AskedBy">The names of your friends who asked for it.</param>
 /// <param name="Progress">How much of it is downloaded, from 0 to 100, or null.</param>
 /// <param name="DateOut">When it comes out, for what is not out yet.</param>
+/// <param name="Problem">Why it waits, when you asked for it and it does not wait for an answer.</param>
 public record MediaSearchItemDto(
     MediaRequestKind Kind,
     int ExternalId,
@@ -35,4 +36,5 @@ public record MediaSearchItemDto(
     bool IsComing,
     IReadOnlyList<string> AskedBy,
     int? Progress,
-    DateTime? DateOut = null);
+    DateTime? DateOut = null,
+    MediaRequestProblem Problem = MediaRequestProblem.None);

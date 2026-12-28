@@ -12,4 +12,6 @@ namespace MediaBrowser.Model.Requests;
 /// <param name="Year">The year it came out.</param>
 /// <param name="PosterUrl">The address of the poster.</param>
 /// <param name="ItemId">Its place in the library, or null.</param>
-public record MediaTitleDto(MediaRequestKind Kind, int ExternalId, string Title, int? Year, string? PosterUrl, Guid? ItemId = null);
+/// <param name="Overview">What it is about, when that is known.</param>
+/// <param name="DateOut">When it comes out, for a film that is not out yet.</param>
+public record MediaTitleDto(MediaRequestKind Kind, int ExternalId, string Title, int? Year, string? PosterUrl, Guid? ItemId = null, string? Overview = null, DateTime? DateOut = null);
