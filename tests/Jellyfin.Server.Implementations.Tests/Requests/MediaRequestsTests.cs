@@ -22,6 +22,7 @@ using MediaBrowser.Controller.Events;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Requests;
 using MediaBrowser.Controller.Session;
+using MediaBrowser.Controller.Social;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Requests;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -40,6 +41,9 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
     private readonly User _ben = new("ben", "provider", "provider");
     private readonly List<MediaRequestNewsEventArgs> _news = [];
     private readonly List<BaseItem> _library = [];
+    private readonly HashSet<Guid> _friendsOfBen = [];
+    private readonly Mock<IMediaCatalog> _catalog = new();
+    private readonly Mock<ISavedLists> _lists = new();
     private readonly FakeApps _apps = new();
     private readonly MediaRequests _requests;
     private MediaRequestsOptions _options = new();
@@ -66,14 +70,17 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
         var configuration = new Mock<IConfigurationManager>();
         configuration.Setup(m => m.GetConfiguration(MediaRequestsOptions.ConfigurationKey)).Returns(() => _options);
         configuration.Setup(m => m.SaveConfiguration(MediaRequestsOptions.ConfigurationKey, It.IsAny<object>())).Callback((string _, object options) => _options = (MediaRequestsOptions)options);
-        var catalog = new Mock<IMediaCatalog>();
-        catalog.Setup(m => m.GetSeasonsAsync(95396, It.IsAny<CancellationToken>())).ReturnsAsync(new Dictionary<int, (int Episodes, DateTime? DateOut)> { [1] = (3, null), [2] = (3, null), [3] = (3, null) });
+        var friends = new Mock<IFriends>();
+        friends.Setup(m => m.GetFriendIds(It.IsAny<Guid>())).Returns((Guid id) => id.Equals(_ben.Id) ? _friendsOfBen : []);
+        _catalog.Setup(m => m.GetSeasonsAsync(95396, It.IsAny<CancellationToken>())).ReturnsAsync(new Dictionary<int, (int Episodes, DateTime? DateOut)> { [1] = (3, null), [2] = (3, null), [3] = (3, null) });
 
         _requests = new MediaRequests(
             CreateDbContextFactory(),
             configuration.Object,
             _apps,
-            catalog.Object,
+            _catalog.Object,
+            friends.Object,
+            _lists.Object,
             users.Object,
             Mock.Of<ISessionManager>(),
             events.Object,
@@ -101,7 +108,7 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
         var request = Assert.Single(await GetAsync(_anna));
         Assert.Equal(("Metropolis", 1927, MediaRequestStep.Searching, MediaRequestProblem.None), (request.Title, request.Year, request.Step, request.Problem));
         Assert.Equal("https://image.tmdb.org/t/p/w342/a.jpg", request.PosterUrl);
-        Assert.Equal(MediaAskOutcome.NotFound, await _requests.AskAsync(_anna.Id, MediaRequestKind.Movie, 12345, null, false, CancellationToken.None));
+        Assert.Equal(MediaAskOutcome.NotFound, await _requests.AskAsync(_anna.Id, MediaRequestKind.Movie, 12345, null, false, false, CancellationToken.None));
     }
 
     [Fact]
@@ -401,7 +408,7 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
     public async Task NewEpisodes_ComeWithTheRunningSeason()
     {
         AddShowToLibrary((1, 1), (1, 2), (1, 3));
-        Assert.Equal(MediaAskOutcome.OnItsWay, await _requests.AskAsync(_anna.Id, MediaRequestKind.Series, Show, [1], true, CancellationToken.None));
+        Assert.Equal(MediaAskOutcome.OnItsWay, await _requests.AskAsync(_anna.Id, MediaRequestKind.Series, Show, [1], true, false, CancellationToken.None));
         Assert.Equal(("3", "all"), (_apps.GetWatched(), _apps.Series[0]["monitorNewItems"]!.ToString()));
         _apps.AddEpisodes();
         Assert.True((await _requests.GetSeasonsAsync(_anna.Id, Show, CancellationToken.None))!.WantsNewEpisodes);
@@ -471,6 +478,110 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
         Assert.Empty(_apps.Queue);
         Assert.Empty(_apps.Movies);
         Assert.StartsWith("/api/v3/queue/bulk", _apps.Sent[^2].Path, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Friends_SeeWhatTheyWaitFor()
+    {
+        _friendsOfBen.Add(_anna.Id);
+        await AskAsync(_anna);
+        var hers = Assert.Single(await GetAsync(_ben));
+        Assert.Equal((_anna.Id, "anna", MediaRequestState.OnItsWay, false), (hers.UserId, hers.UserName, hers.State, hers.CanDeleteFiles));
+        var found = (await _requests.SearchAsync(_ben.Id, "metropolis", CancellationToken.None)).Items.First(i => i.ExternalId == Film);
+        Assert.Equal((MediaRequestState.None, true), (found.State, found.IsComing));
+        Assert.Equal(["anna"], found.AskedBy);
+
+        // Seeing it does not mean deciding about it
+        Assert.Equal(MediaRemoveResult.NotFound, await _requests.RemoveAsync(_ben.Id, hers.Id, false, CancellationToken.None));
+        Assert.Equal(MediaAskOutcome.NotFound, await _requests.RetryAsync(_ben.Id, hers.Id, CancellationToken.None));
+        Assert.False(await _requests.SetHiddenAsync(_ben.Id, hers.Id, true));
+
+        // Me too: both are told once it is here
+        Assert.Equal(MediaAskOutcome.OnItsWay, await AskAsync(_ben));
+        Assert.Equal(2, (await GetAsync(_ben)).Count);
+        _news.Clear();
+        AddFilmToLibrary();
+        await LookAgainAsync();
+        var news = Assert.Single(_news);
+        Assert.Equal(MediaRequestNews.Here, news.News);
+        Assert.Equal(new[] { _anna.Id, _ben.Id }.Order(), news.UserIds.Order());
+
+        // What has arrived is in the library, so only your own is left on the list
+        Assert.Equal(_ben.Id, Assert.Single(await GetAsync(_ben)).UserId);
+    }
+
+    [Fact]
+    public async Task Hidden_StaysASecret()
+    {
+        // Nobody else than friends
+        await AskAsync(_anna);
+        Assert.Empty(await GetAsync(_ben));
+
+        _friendsOfBen.Add(_anna.Id);
+        var id = Assert.Single(await GetAsync(_anna)).Id;
+        Assert.True(await _requests.SetHiddenAsync(_anna.Id, id, true));
+        Assert.True(Assert.Single(await GetAsync(_anna)).IsHidden);
+        Assert.Empty(await GetAsync(_ben));
+
+        // Not even that it is on its way, although Radarr says so
+        var found = (await _requests.SearchAsync(_ben.Id, "metropolis", CancellationToken.None)).Items.First(i => i.ExternalId == Film);
+        Assert.Equal((MediaRequestState.None, false, null), (found.State, found.IsComing, found.Progress));
+        Assert.Empty(found.AskedBy);
+        Assert.Equal(["anna"], (await _requests.SearchAsync(_owner.Id, "metropolis", CancellationToken.None)).Items.First(i => i.ExternalId == Film).AskedBy);
+
+        // A series somebody hid from friends in their statistics is hidden here too
+        var show = AddShowToLibrary((1, 1));
+        await AskShowAsync(_anna, 2);
+        Assert.Single(await GetAsync(_ben));
+        using (var context = CreateDbContext())
+        {
+            context.HiddenTitles.Add(new HiddenTitle { UserId = _anna.Id, ItemId = show.Id });
+            await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        Assert.Empty(await GetAsync(_ben));
+    }
+
+    [Fact]
+    public async Task Discover_MarksWhatIsKnown()
+    {
+        var soon = DateTime.UtcNow.AddDays(30);
+        _catalog
+            .Setup(m => m.DiscoverAsync(MediaRequestKind.Movie, MediaDiscoverList.Popular, 18, 2, "cs", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CatalogPage([new CatalogMedia(Film, Film, "Metropolis", " ", "https://image.tmdb.org/a.jpg", new DateTime(1927, 1, 10)), new CatalogMedia(2, 2, "Soon", "Text", null, soon)], true, [new MediaGenreDto(18, "Drama")]));
+        _friendsOfBen.Add(_anna.Id);
+        await AskAsync(_anna);
+
+        var page = await _requests.DiscoverAsync(_ben.Id, MediaRequestKind.Movie, MediaDiscoverList.Popular, 18, 2, "cs-CZ", CancellationToken.None);
+        Assert.True(page is { HasMore: true, IsAnswering: true });
+        Assert.Equal([(Film, 1927, true, "anna", null), (2, soon.Year, false, string.Empty, soon)], page.Items.Select(i => (i.ExternalId, i.Year!.Value, i.IsComing, string.Join(',', i.AskedBy), i.DateOut)));
+        Assert.Null(page.Items[0].Overview);
+
+        AddFilmToLibrary();
+        page = await _requests.DiscoverAsync(_ben.Id, MediaRequestKind.Movie, MediaDiscoverList.Popular, 18, 2, "cs", CancellationToken.None);
+        Assert.Equal(2, Assert.Single(page.Items).ExternalId);
+
+        // Nothing is shown when TMDB is silent, and it says so
+        page = await _requests.DiscoverAsync(_ben.Id, MediaRequestKind.Movie, MediaDiscoverList.New, null, 1, "?", CancellationToken.None);
+        Assert.False(page.IsAnswering);
+        Assert.Empty(page.Items);
+    }
+
+    [Fact]
+    public async Task Lists_GetWhatTurnedUp()
+    {
+        IReadOnlyDictionary<(MediaRequestKind Kind, int ExternalId), Guid>? here = null;
+        _lists
+            .Setup(m => m.FillWishesAsync(It.IsAny<Func<IReadOnlyList<(MediaRequestKind Kind, int ExternalId)>, IReadOnlyDictionary<(MediaRequestKind Kind, int ExternalId), Guid>>>()))
+            .Callback((Func<IReadOnlyList<(MediaRequestKind Kind, int ExternalId)>, IReadOnlyDictionary<(MediaRequestKind Kind, int ExternalId), Guid>> find) => here = find([(MediaRequestKind.Movie, Film), (MediaRequestKind.Series, Show)]))
+            .Returns(Task.CompletedTask);
+        Assert.Equal(("Metropolis", null), (await _requests.FindAsync(MediaRequestKind.Movie, Film, CancellationToken.None)) is { } title ? (title.Title, title.ItemId) : default);
+        Assert.Null(await _requests.FindAsync(MediaRequestKind.Movie, 12345, CancellationToken.None));
+
+        var film = AddFilmToLibrary();
+        await LookAgainAsync();
+        Assert.Equal(film.Id, Assert.Single(here!).Value);
+        Assert.Equal(film.Id, (await _requests.FindAsync(MediaRequestKind.Movie, Film, CancellationToken.None))!.ItemId);
     }
 
     [Fact]
@@ -644,10 +755,10 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
     }
 
     private Task<MediaAskOutcome> AskAsync(User user)
-        => _requests.AskAsync(user.Id, MediaRequestKind.Movie, Film, null, false, CancellationToken.None);
+        => _requests.AskAsync(user.Id, MediaRequestKind.Movie, Film, null, false, false, CancellationToken.None);
 
     private Task<MediaAskOutcome> AskShowAsync(User user, params int[] seasons)
-        => _requests.AskAsync(user.Id, MediaRequestKind.Series, Show, seasons, false, CancellationToken.None);
+        => _requests.AskAsync(user.Id, MediaRequestKind.Series, Show, seasons, false, false, CancellationToken.None);
 
     private async Task CancelAsync(User user)
     {

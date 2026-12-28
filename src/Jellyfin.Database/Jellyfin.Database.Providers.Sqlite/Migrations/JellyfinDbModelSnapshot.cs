@@ -941,6 +941,9 @@ namespace Jellyfin.Server.Implementations.Migrations
                     b.Property<int>("ExternalId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("IsHidden")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("IsNews")
                         .HasColumnType("INTEGER");
 
@@ -1371,6 +1374,40 @@ namespace Jellyfin.Server.Implementations.Migrations
                     b.HasIndex("UserId");
 
                     b.ToTable("SavedListMember");
+
+                    b.HasAnnotation("Sqlite:UseSqlReturningClause", false);
+                });
+
+            modelBuilder.Entity("Jellyfin.Database.Implementations.Entities.SavedListWish", b =>
+                {
+                    b.Property<Guid>("ListId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("ExternalId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("AddedBy")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("DateAdded")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PosterUrl")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("Year")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("ListId", "Kind", "ExternalId");
+
+                    b.ToTable("SavedListWishes");
 
                     b.HasAnnotation("Sqlite:UseSqlReturningClause", false);
                 });
@@ -2165,6 +2202,15 @@ namespace Jellyfin.Server.Implementations.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Jellyfin.Database.Implementations.Entities.SavedListWish", b =>
+                {
+                    b.HasOne("Jellyfin.Database.Implementations.Entities.SavedList", null)
+                        .WithMany("Wishes")
+                        .HasForeignKey("ListId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Jellyfin.Database.Implementations.Entities.Security.Device", b =>
                 {
                     b.HasOne("Jellyfin.Database.Implementations.Entities.User", "User")
@@ -2304,6 +2350,8 @@ namespace Jellyfin.Server.Implementations.Migrations
                     b.Navigation("Items");
 
                     b.Navigation("Members");
+
+                    b.Navigation("Wishes");
                 });
 
             modelBuilder.Entity("Jellyfin.Database.Implementations.Entities.User", b =>

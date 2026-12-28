@@ -17,6 +17,7 @@ using MediaBrowser.Controller.Events;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Requests;
 using MediaBrowser.Controller.Session;
+using MediaBrowser.Controller.Social;
 using MediaBrowser.Model.Requests;
 using MediaBrowser.Model.Session;
 using MediaBrowser.Model.Social;
@@ -45,6 +46,8 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
     private readonly ISessionManager _sessionManager;
     private readonly IEventManager _eventManager;
     private readonly IMediaCatalog _catalog;
+    private readonly IFriends _friends;
+    private readonly ISavedLists _lists;
     private readonly ILogger<MediaRequests> _logger;
     private readonly MediaDownloader _downloader;
     private readonly RequestLibrary _library;
@@ -56,6 +59,8 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
     /// <param name="configurationManager">Where the settings are.</param>
     /// <param name="apps">Radarr and Sonarr.</param>
     /// <param name="catalog">The film database.</param>
+    /// <param name="friends">Who is friends with whom.</param>
+    /// <param name="lists">The lists people make, where titles wait to turn up.</param>
     /// <param name="userManager">The users.</param>
     /// <param name="sessionManager">The sessions, to have lists read again.</param>
     /// <param name="eventManager">Is told all news.</param>
@@ -67,6 +72,8 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
         IConfigurationManager configurationManager,
         IConnectedApps apps,
         IMediaCatalog catalog,
+        IFriends friends,
+        ISavedLists lists,
         IUserManager userManager,
         ISessionManager sessionManager,
         IEventManager eventManager,
@@ -77,6 +84,8 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
         _dbProvider = dbProvider;
         _configurationManager = configurationManager;
         _catalog = catalog;
+        _friends = friends;
+        _lists = lists;
         _userManager = userManager;
         _sessionManager = sessionManager;
         _eventManager = eventManager;
@@ -108,39 +117,59 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
             .Select(i => i.Media)
             .ToList();
         var here = _library.Find(found);
-        var requests = await ReadAsync(all => all.Where(i => i.DateDeclined == null || i.UserId.Equals(userId))).ConfigureAwait(false);
-        var progress = await GetProgressAsync(cancellationToken).ConfigureAwait(false);
-        return new MediaSearchDto(found.Select(ToDto).OfType<MediaSearchItemDto>().ToList(), true, parts.Any(i => i is null));
-
-        MediaSearchItemDto? ToDto(FoundMedia media)
+        var wishes = await ReadWishesAsync(userId, cancellationToken).ConfigureAwait(false);
+        List<MediaSearchItemDto> items = [];
+        foreach (var media in found)
         {
             var item = here.GetValueOrDefault(media);
-            var seasonsHere = item is null || media.Kind == MediaRequestKind.Movie ? 0 : _library.GetEpisodes(item).Select(i => i.Season).Where(i => i > 0).Distinct().Count();
-            if (item is not null && seasonsHere >= media.Seasons.Count)
+            var seasonsHere = CountSeasons(media.Kind, item);
+            if (item is null || seasonsHere < media.Seasons.Count)
             {
-                return null;
+                items.Add(wishes.Describe(media, item?.Id, seasonsHere, null));
             }
-
-            var same = requests.Where(i => i.Kind == media.Kind && i.ExternalId == media.ExternalId).ToList();
-            var state = same.Where(i => i.UserId.Equals(userId)).Select(GetState).Where(i => i != MediaRequestState.Arrived).FirstOrDefault();
-            if (item is null && (media.IsOnItsWay || same.Any(i => GetState(i) == MediaRequestState.OnItsWay)))
-            {
-                state = MediaRequestState.OnItsWay;
-            }
-
-            return new MediaSearchItemDto(
-                media.Kind,
-                media.ExternalId,
-                media.Title,
-                media.Year,
-                media.Overview,
-                media.PosterUrl,
-                media.Seasons.Count,
-                seasonsHere,
-                item?.Id,
-                state,
-                state == MediaRequestState.OnItsWay && progress[media.Kind].TryGetValue(media.ExternalId, out var percent) ? percent : null);
         }
+
+        return new MediaSearchDto(items, true, parts.Any(i => i is null));
+    }
+
+    /// <inheritdoc />
+    public async Task<MediaDiscoverDto> DiscoverAsync(Guid userId, MediaRequestKind kind, MediaDiscoverList list, int? genre, int page, string? language, CancellationToken cancellationToken)
+    {
+        if (!_downloader.IsSet(kind))
+        {
+            return new MediaDiscoverDto([], false, [], true);
+        }
+
+        // Only the language and not the country, so that few different pages have to be kept
+        language = language is { Length: >= 2 } && char.IsAsciiLetter(language[0]) && char.IsAsciiLetter(language[1]) ? language[..2].ToLowerInvariant() : "en";
+        if (await _catalog.DiscoverAsync(kind, list, genre, page, language, cancellationToken).ConfigureAwait(false) is not { } found)
+        {
+            return new MediaDiscoverDto([], false, [], false);
+        }
+
+        var all = found.Items
+            .Select(i => (
+                Media: FoundMedia.Of(kind, i.ExternalId, i.Title) with { Year = i.DateOut?.Year, Overview = string.IsNullOrWhiteSpace(i.Overview) ? null : i.Overview, PosterUrl = i.PosterUrl },
+                i.DateOut))
+            .ToList();
+        var here = _library.Find(all.Select(i => i.Media).ToList());
+        var wishes = await ReadWishesAsync(userId, cancellationToken).ConfigureAwait(false);
+        var items = all
+            .Where(i => kind == MediaRequestKind.Series || !here.ContainsKey(i.Media))
+            .Select(i => wishes.Describe(i.Media, here.GetValueOrDefault(i.Media)?.Id, CountSeasons(kind, here.GetValueOrDefault(i.Media)), i.DateOut > DateTime.UtcNow ? i.DateOut : null))
+            .ToList();
+        return new MediaDiscoverDto(items, found.HasMore, found.Genres, true);
+    }
+
+    /// <inheritdoc />
+    public async Task<MediaTitleDto?> FindAsync(MediaRequestKind kind, int externalId, CancellationToken cancellationToken)
+    {
+        if (!_downloader.IsSet(kind) || await _downloader.FindAsync(kind, externalId, cancellationToken).ConfigureAwait(false) is not { } media)
+        {
+            return null;
+        }
+
+        return new MediaTitleDto(kind, externalId, media.Title, media.Year, media.PosterUrl, _library.Find([media]).GetValueOrDefault(media)?.Id);
     }
 
     /// <inheritdoc />
@@ -169,7 +198,9 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
     public async Task<MediaRequestsDto> GetAsync(Guid userId, CancellationToken cancellationToken)
     {
         var isAdministrator = IsAdministrator(userId);
-        var requests = await ReadAsync(all => isAdministrator ? all : all.Where(i => i.UserId.Equals(userId))).ConfigureAwait(false);
+        var all = await ReadAsync(all => all).ConfigureAwait(false);
+        var ofFriends = isAdministrator ? null : await GetVisibleAsync(userId, all).ConfigureAwait(false);
+        var requests = isAdministrator ? all : all.Where(i => i.UserId.Equals(userId) || ofFriends!.Contains(i.Id)).ToList();
         var downloads = await ReadDownloadsAsync().ConfigureAwait(false);
         var statuses = new ConcurrentDictionary<Guid, (MediaStatus Status, int? Here, int? Wanted, Guid? ItemId)>();
         var silent = new ConcurrentDictionary<MediaRequestKind, string>();
@@ -184,7 +215,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
                 }
             }).ConfigureAwait(false);
 
-        return new MediaRequestsDto(IsAvailable, Options.NeedsApproval, requests.Select(ToDto).ToList());
+        return new MediaRequestsDto(IsAvailable, Enum.GetValues<MediaRequestKind>().Where(_downloader.IsSet).ToList(), Options.NeedsApproval, requests.Select(ToDto).ToList());
 
         MediaRequestDto ToDto(MediaRequest request)
         {
@@ -216,6 +247,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
                 DeclineReason = request.DeclineReason,
                 ItemId = itemId is { } id && _library.CanSee(id, userId) ? id : null,
                 IsNews = request.IsNews,
+                IsHidden = request.IsHidden,
                 DateAsked = request.DateAsked,
                 CanDeleteFiles = isAdministrator
                     && state == MediaRequestState.OnItsWay
@@ -227,7 +259,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
     }
 
     /// <inheritdoc />
-    public async Task<MediaAskOutcome> AskAsync(Guid userId, MediaRequestKind kind, int externalId, IReadOnlyList<int>? seasons, bool wantsNewEpisodes, CancellationToken cancellationToken)
+    public async Task<MediaAskOutcome> AskAsync(Guid userId, MediaRequestKind kind, int externalId, IReadOnlyList<int>? seasons, bool wantsNewEpisodes, bool isHidden, CancellationToken cancellationToken)
     {
         using var titleLock = await _titleLocks.LockAsync((kind, externalId), cancellationToken).ConfigureAwait(false);
 
@@ -250,6 +282,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
             Year = media.Year,
             PosterUrl = media.PosterUrl,
             DateAsked = DateTime.UtcNow,
+            IsHidden = isHidden,
             ItemId = item?.Id
         };
         if (kind == MediaRequestKind.Movie)
@@ -307,7 +340,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
             await ApproveOthersAsync(request).ConfigureAwait(false);
         }
 
-        await RefreshAsync([userId]).ConfigureAwait(false);
+        await RefreshAsync(GetWatchers(userId)).ConfigureAwait(false);
         await TellAsync(
             outcome switch
             {
@@ -422,7 +455,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
             await TellAsync(MediaRequestNews.Declined, request, [request.UserId]).ConfigureAwait(false);
         }
 
-        await RefreshAsync(GetAdministrators().Append(request.UserId)).ConfigureAwait(false);
+        await RefreshAsync(GetWatchers(request.UserId)).ConfigureAwait(false);
         return MediaRemoveResult.Removed;
     }
 
@@ -494,6 +527,19 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
     }
 
     /// <inheritdoc />
+    public async Task<bool> SetHiddenAsync(Guid userId, Guid requestId, bool isHidden)
+    {
+        if (await FindAsync(requestId).ConfigureAwait(false) is not { } request || !request.UserId.Equals(userId))
+        {
+            return false;
+        }
+
+        await UpdateAsync(requestId, i => i.IsHidden = isHidden).ConfigureAwait(false);
+        await RefreshAsync(GetWatchers(userId)).ConfigureAwait(false);
+        return true;
+    }
+
+    /// <inheritdoc />
     public async Task MarkSeenAsync(Guid userId)
     {
         var hadNews = false;
@@ -555,6 +601,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
             await LookAtAsync(title.Kind, title.ExternalId, cancellationToken).ConfigureAwait(false);
         }
 
+        await _lists.FillWishesAsync(_library.Find).ConfigureAwait(false);
         if (Options.NeedsApproval)
         {
             return;
@@ -608,7 +655,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
         }
     }
 
-    private static MediaRequestState GetState(MediaRequest request)
+    internal static MediaRequestState GetState(MediaRequest request)
     {
         if (request.DateArrived is not null)
         {
@@ -1049,6 +1096,42 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
             && stopped.All(IsLive)
             && (await ReadDownloadsAsync().ConfigureAwait(false)).GetValueOrDefault((stopped[0].Kind, stopped[0].ExternalId)) is { WasAdded: true, WasInLibrary: false }
             && !same.Any(i => IsLive(i) && stopped.All(gone => !gone.Id.Equals(i.Id)));
+
+    private int CountSeasons(MediaRequestKind kind, BaseItem? item)
+        => item is null || kind == MediaRequestKind.Movie ? 0 : _library.GetEpisodes(item).Select(i => i.Season).Where(i => i > 0).Distinct().Count();
+
+    /// <summary>
+    /// Gets what friends of somebody wait for, without what they keep to themselves.
+    /// </summary>
+    private async Task<IReadOnlySet<Guid>> GetVisibleAsync(Guid userId, IReadOnlyList<MediaRequest> all)
+    {
+        var friends = _friends.GetFriendIds(userId);
+        var shown = all.Where(i => friends.Contains(i.UserId) && !i.IsHidden && GetState(i) is MediaRequestState.Waiting or MediaRequestState.OnItsWay).ToList();
+        if (shown.Count == 0)
+        {
+            return new HashSet<Guid>();
+        }
+
+        HashSet<(Guid UserId, Guid ItemId)> hidden;
+        var context = await _dbProvider.CreateDbContextAsync().ConfigureAwait(false);
+        await using (context.ConfigureAwait(false))
+        {
+            hidden = (await context.HiddenTitles.AsNoTracking().ToListAsync().ConfigureAwait(false)).Select(i => (i.UserId, i.ItemId)).ToHashSet();
+        }
+
+        return shown.Where(i => i.ItemId is not { } itemId || !hidden.Contains((i.UserId, itemId))).Select(i => i.Id).ToHashSet();
+    }
+
+    private async Task<Wishes> ReadWishesAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        var all = await ReadAsync(all => all.Where(i => i.DateDeclined == null || i.UserId.Equals(userId))).ConfigureAwait(false);
+        var visible = await GetVisibleAsync(userId, all).ConfigureAwait(false);
+        var names = all.Select(i => i.UserId).Distinct().ToDictionary(i => i, i => _userManager.GetUserById(i)?.Username ?? string.Empty);
+        return new Wishes(userId, IsAdministrator(userId), all, visible, names, await GetProgressAsync(cancellationToken).ConfigureAwait(false));
+    }
+
+    // Those who may see what somebody asks for
+    private IEnumerable<Guid> GetWatchers(Guid userId) => GetAdministrators().Concat(_friends.GetFriendIds(userId)).Append(userId).Distinct();
 
     private bool IsAdministrator(Guid userId) => _userManager.GetUserById(userId)?.HasPermission(PermissionKind.IsAdministrator) == true;
 

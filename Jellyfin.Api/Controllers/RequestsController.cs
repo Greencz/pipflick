@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Jellyfin.Api.Constants;
 using Jellyfin.Api.Extensions;
 using Jellyfin.Api.Models.RequestDtos;
+using Jellyfin.Database.Implementations.Enums;
 using MediaBrowser.Common.Api;
 using MediaBrowser.Controller.ConnectedApps;
 using MediaBrowser.Controller.Requests;
@@ -53,6 +54,26 @@ public class RequestsController : BaseJellyfinApiController
         => await _requests.SearchAsync(User.GetUserId(), term, HttpContext.RequestAborted).ConfigureAwait(false);
 
     /// <summary>
+    /// Gets films or series to look through that are not here.
+    /// </summary>
+    /// <param name="kind">Whether films or series are wanted.</param>
+    /// <param name="list">Which of them.</param>
+    /// <param name="genre">The number of a genre, or nothing for all of them.</param>
+    /// <param name="page">Which page, starting with 1.</param>
+    /// <param name="language">The language of titles and descriptions, like "cs".</param>
+    /// <response code="200">Page returned.</response>
+    /// <returns>One page.</returns>
+    [HttpGet("Discover")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public async Task<ActionResult<MediaDiscoverDto>> DiscoverMedia(
+        [FromQuery, Required] MediaRequestKind kind,
+        [FromQuery] MediaDiscoverList list = MediaDiscoverList.Popular,
+        [FromQuery] int? genre = null,
+        [FromQuery, Range(1, 10)] int page = 1,
+        [FromQuery, MaxLength(10)] string? language = null)
+        => await _requests.DiscoverAsync(User.GetUserId(), kind, list, genre, page, language, HttpContext.RequestAborted).ConfigureAwait(false);
+
+    /// <summary>
     /// Gets the seasons of a series and which of them are here.
     /// </summary>
     /// <param name="externalId">The number of the series at TheTVDB.</param>
@@ -90,7 +111,7 @@ public class RequestsController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status502BadGateway)]
     public Task<ActionResult<MediaAskResultDto>> AskForMedia([FromBody, Required] AskForMediaDto media)
-        => AnswerAsync(() => _requests.AskAsync(User.GetUserId(), media.Kind, media.ExternalId, media.Seasons, media.WantsNewEpisodes, HttpContext.RequestAborted));
+        => AnswerAsync(() => _requests.AskAsync(User.GetUserId(), media.Kind, media.ExternalId, media.Seasons, media.WantsNewEpisodes, media.IsHidden, HttpContext.RequestAborted));
 
     /// <summary>
     /// Says yes to a request.
@@ -135,6 +156,20 @@ public class RequestsController : BaseJellyfinApiController
             return Explain(ex);
         }
     }
+
+    /// <summary>
+    /// Shows a request of yours to your friends, or hides it from them.
+    /// </summary>
+    /// <param name="requestId">The id of the request.</param>
+    /// <param name="isHidden">Whether friends don't get to see it.</param>
+    /// <response code="204">Changed.</response>
+    /// <response code="404">You have no such request.</response>
+    /// <returns>Nothing.</returns>
+    [HttpPost("{requestId}/Hidden")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult> HideRequest([FromRoute, Required] Guid requestId, [FromQuery, Required] bool isHidden)
+        => await _requests.SetHiddenAsync(User.GetUserId(), requestId, isHidden).ConfigureAwait(false) ? NoContent() : NotFound();
 
     /// <summary>
     /// Tries again after something went wrong.

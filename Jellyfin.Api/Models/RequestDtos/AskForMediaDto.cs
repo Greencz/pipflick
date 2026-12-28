@@ -31,4 +31,9 @@ public class AskForMediaDto
     /// Gets or sets a value indicating whether new episodes are wanted as they come out.
     /// </summary>
     public bool WantsNewEpisodes { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether friends don't get to see it.
+    /// </summary>
+    public bool IsHidden { get; set; }
 }

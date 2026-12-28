@@ -120,6 +120,11 @@ public class MediaRequestDto
     public bool IsNews { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether friends don't see it.
+    /// </summary>
+    public bool IsHidden { get; init; }
+
+    /// <summary>
     /// Gets when it was asked for.
     /// </summary>
     public DateTime DateAsked { get; init; }

@@ -15,5 +15,6 @@ public class SavedListConfiguration : IEntityTypeConfiguration<SavedList>
         builder.HasKey(e => e.Id);
         builder.HasMany(e => e.Members).WithOne().HasForeignKey(e => e.ListId).OnDelete(DeleteBehavior.Cascade);
         builder.HasMany(e => e.Items).WithOne().HasForeignKey(e => e.ListId).OnDelete(DeleteBehavior.Cascade);
+        builder.HasMany(e => e.Wishes).WithOne().HasForeignKey(e => e.ListId).OnDelete(DeleteBehavior.Cascade);
     }
 }

@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using Jellyfin.Database.Implementations.Enums;
+using MediaBrowser.Model.Requests;
 using MediaBrowser.Model.Social;
 
 namespace MediaBrowser.Controller.Social;
@@ -61,4 +63,30 @@ public interface ISavedLists
     /// <param name="itemId">The film or series.</param>
     /// <returns>Whether the user sees such a list.</returns>
     Task<bool> RemoveItemAsync(Guid userId, Guid listId, Guid itemId);
+
+    /// <summary>
+    /// Puts something on a list that is not in the library yet.
+    /// </summary>
+    /// <param name="userId">Who does it.</param>
+    /// <param name="listId">The list.</param>
+    /// <param name="title">The film or series.</param>
+    /// <returns>Whether this user sees such a list.</returns>
+    Task<bool> AddWishAsync(Guid userId, Guid listId, MediaTitleDto title);
+
+    /// <summary>
+    /// Takes something out of a list that is not in the library yet.
+    /// </summary>
+    /// <param name="userId">Who does it.</param>
+    /// <param name="listId">The list.</param>
+    /// <param name="kind">Whether it is a film or a series.</param>
+    /// <param name="externalId">The number at TMDB or TheTVDB.</param>
+    /// <returns>Whether this user sees such a list.</returns>
+    Task<bool> RemoveWishAsync(Guid userId, Guid listId, MediaRequestKind kind, int externalId);
+
+    /// <summary>
+    /// Exchanges what has turned up in the library in the meantime for the film or series itself.
+    /// </summary>
+    /// <param name="find">Looks for them in the library.</param>
+    /// <returns>A task.</returns>
+    Task FillWishesAsync(Func<IReadOnlyList<(MediaRequestKind Kind, int ExternalId)>, IReadOnlyDictionary<(MediaRequestKind Kind, int ExternalId), Guid>> find);
 }

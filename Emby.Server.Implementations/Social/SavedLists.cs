@@ -5,10 +5,12 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Database.Implementations.Enums;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Session;
 using MediaBrowser.Controller.Social;
+using MediaBrowser.Model.Requests;
 using MediaBrowser.Model.Session;
 using MediaBrowser.Model.Social;
 using Microsoft.EntityFrameworkCore;
@@ -60,11 +62,12 @@ public sealed class SavedLists : ISavedLists, IDisposable
                 .AsSplitQuery()
                 .Include(i => i.Members)
                 .Include(i => i.Items)
+                .Include(i => i.Wishes)
                 .Where(i => i.Members.Any(member => member.UserId.Equals(userId)))
                 .ToListAsync()
                 .ConfigureAwait(false);
             return lists
-                .OrderByDescending(i => i.Items.Select(item => item.DateAdded).Append(i.DateCreated).Max())
+                .OrderByDescending(i => i.Items.Select(item => item.DateAdded).Concat(i.Wishes.Select(wish => wish.DateAdded)).Append(i.DateCreated).Max())
                 .Select(i => ToDto(i, userId))
                 .ToList();
         }
@@ -150,6 +153,84 @@ public sealed class SavedLists : ISavedLists, IDisposable
         });
 
     /// <inheritdoc />
+    public Task<bool> AddWishAsync(Guid userId, Guid listId, MediaTitleDto title)
+        => ChangeAsync(userId, listId, (_, list, _) =>
+        {
+            if (list.Wishes.All(i => i.Kind != title.Kind || i.ExternalId != title.ExternalId))
+            {
+                list.Wishes.Add(new SavedListWish
+                {
+                    ListId = listId,
+                    Kind = title.Kind,
+                    ExternalId = title.ExternalId,
+                    Title = title.Title,
+                    Year = title.Year,
+                    PosterUrl = title.PosterUrl,
+                    AddedBy = userId,
+                    DateAdded = DateTime.UtcNow
+                });
+            }
+
+            return true;
+        });
+
+    /// <inheritdoc />
+    public Task<bool> RemoveWishAsync(Guid userId, Guid listId, MediaRequestKind kind, int externalId)
+        => ChangeAsync(userId, listId, (_, list, _) =>
+        {
+            if (list.Wishes.FirstOrDefault(i => i.Kind == kind && i.ExternalId == externalId) is { } wish)
+            {
+                list.Wishes.Remove(wish);
+            }
+
+            return true;
+        });
+
+    /// <inheritdoc />
+    public async Task FillWishesAsync(Func<IReadOnlyList<(MediaRequestKind Kind, int ExternalId)>, IReadOnlyDictionary<(MediaRequestKind Kind, int ExternalId), Guid>> find)
+    {
+        List<Guid> people = [];
+        await _writeLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var context = await _dbProvider.CreateDbContextAsync().ConfigureAwait(false);
+            await using (context.ConfigureAwait(false))
+            {
+                var wishes = await context.SavedListWishes.ToListAsync().ConfigureAwait(false);
+                if (wishes.Count == 0)
+                {
+                    return;
+                }
+
+                var here = find(wishes.Select(i => (i.Kind, i.ExternalId)).Distinct().ToList());
+                foreach (var wish in wishes.Where(i => here.ContainsKey((i.Kind, i.ExternalId))))
+                {
+                    var itemId = here[(wish.Kind, wish.ExternalId)];
+                    if (!await context.Set<SavedListItem>().AnyAsync(i => i.ListId.Equals(wish.ListId) && i.ItemId.Equals(itemId)).ConfigureAwait(false))
+                    {
+                        // It keeps its place and who put it there
+                        context.Set<SavedListItem>().Add(new SavedListItem { ListId = wish.ListId, ItemId = itemId, AddedBy = wish.AddedBy, DateAdded = wish.DateAdded });
+                    }
+
+                    context.SavedListWishes.Remove(wish);
+                    people.AddRange(await context.Set<SavedListMember>().Where(i => i.ListId.Equals(wish.ListId)).Select(i => i.UserId).ToListAsync().ConfigureAwait(false));
+                }
+
+                await context.SaveChangesAsync().ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+
+        if (people.Count > 0)
+        {
+            await NotifyAsync(people).ConfigureAwait(false);
+        }
+    }
+
+    /// <inheritdoc />
     public void Dispose() => _writeLock.Dispose();
 
     private static string? Clean(string? name) => string.IsNullOrWhiteSpace(name) ? null : name.Trim();
@@ -184,6 +265,7 @@ public sealed class SavedLists : ISavedLists, IDisposable
                     .AsSplitQuery()
                     .Include(i => i.Members)
                     .Include(i => i.Items)
+                    .Include(i => i.Wishes)
                     .FirstOrDefaultAsync(i => i.Id.Equals(listId))
                     .ConfigureAwait(false);
                 if (list?.Members.FirstOrDefault(i => i.UserId.Equals(userId)) is not { } me)
@@ -221,7 +303,8 @@ public sealed class SavedLists : ISavedLists, IDisposable
                 .OrderByDescending(i => i.IsOwner)
                 .ThenBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase)
                 .ToList(),
-            list.Items.OrderByDescending(i => i.DateAdded).Select(i => i.ItemId).ToList());
+            list.Items.OrderByDescending(i => i.DateAdded).Select(i => i.ItemId).ToList(),
+            list.Wishes.OrderByDescending(i => i.DateAdded).Select(i => new MediaTitleDto(i.Kind, i.ExternalId, i.Title, i.Year, i.PosterUrl)).ToList());
 
     private Task NotifyAsync(IEnumerable<Guid> userIds)
         => _sessionManager.SendMessageToUserSessions(userIds.Distinct().ToList(), SessionMessageType.Social, new SocialUpdate(SocialPart.Lists), CancellationToken.None);

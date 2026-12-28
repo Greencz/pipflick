@@ -4,6 +4,9 @@ using System.ComponentModel.DataAnnotations;
 using System.Threading.Tasks;
 using Jellyfin.Api.Extensions;
 using Jellyfin.Api.Models.SocialDtos;
+using Jellyfin.Database.Implementations.Enums;
+using MediaBrowser.Controller.ConnectedApps;
+using MediaBrowser.Controller.Requests;
 using MediaBrowser.Controller.Social;
 using MediaBrowser.Model.Social;
 using Microsoft.AspNetCore.Authorization;
@@ -19,14 +22,17 @@ namespace Jellyfin.Api.Controllers;
 public class ListsController : BaseJellyfinApiController
 {
     private readonly ISavedLists _lists;
+    private readonly IMediaRequests _requests;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ListsController"/> class.
     /// </summary>
     /// <param name="lists">Instance of the <see cref="ISavedLists"/> interface.</param>
-    public ListsController(ISavedLists lists)
+    /// <param name="requests">Instance of the <see cref="IMediaRequests"/> interface.</param>
+    public ListsController(ISavedLists lists, IMediaRequests requests)
     {
         _lists = lists;
+        _requests = requests;
     }
 
     /// <summary>
@@ -104,6 +110,54 @@ public class ListsController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult> RemoveFromList([FromRoute, Required] Guid listId, [FromRoute, Required] Guid itemId)
         => Answer(await _lists.RemoveItemAsync(User.GetUserId(), listId, itemId).ConfigureAwait(false));
+
+    /// <summary>
+    /// Saves a film or series to a list that is not here yet. It becomes the film or series itself once it turns up.
+    /// </summary>
+    /// <param name="listId">The list.</param>
+    /// <param name="kind">Whether it is a film or a series.</param>
+    /// <param name="externalId">Its number at TMDB for a film or at TheTVDB for a series.</param>
+    /// <response code="204">Saved.</response>
+    /// <response code="404">You see no such list, or there is no such film or series.</response>
+    /// <response code="502">Radarr or Sonarr did not answer.</response>
+    /// <returns>Nothing.</returns>
+    [HttpPost("{listId}/Wishes/{kind}/{externalId}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult> AddWishToList([FromRoute, Required] Guid listId, [FromRoute, Required] MediaRequestKind kind, [FromRoute, Required] int externalId)
+    {
+        try
+        {
+            if (await _requests.FindAsync(kind, externalId, HttpContext.RequestAborted).ConfigureAwait(false) is not { } title)
+            {
+                return NotFound();
+            }
+
+            return Answer(title.ItemId is { } itemId
+                ? await _lists.AddItemAsync(User.GetUserId(), listId, itemId).ConfigureAwait(false)
+                : await _lists.AddWishAsync(User.GetUserId(), listId, title).ConfigureAwait(false));
+        }
+        catch (ConnectedAppException)
+        {
+            return StatusCode(StatusCodes.Status502BadGateway);
+        }
+    }
+
+    /// <summary>
+    /// Takes a film or series out of a list that is not here yet.
+    /// </summary>
+    /// <param name="listId">The list.</param>
+    /// <param name="kind">Whether it is a film or a series.</param>
+    /// <param name="externalId">Its number at TMDB for a film or at TheTVDB for a series.</param>
+    /// <response code="204">Taken out.</response>
+    /// <response code="404">You see no such list.</response>
+    /// <returns>Nothing.</returns>
+    [HttpDelete("{listId}/Wishes/{kind}/{externalId}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult> RemoveWishFromList([FromRoute, Required] Guid listId, [FromRoute, Required] MediaRequestKind kind, [FromRoute, Required] int externalId)
+        => Answer(await _lists.RemoveWishAsync(User.GetUserId(), listId, kind, externalId).ConfigureAwait(false));
 
     private ActionResult Answer(bool found) => found ? NoContent() : NotFound();
 }

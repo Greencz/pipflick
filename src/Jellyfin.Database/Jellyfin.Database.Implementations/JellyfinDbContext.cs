@@ -134,6 +134,11 @@ public class JellyfinDbContext(DbContextOptions<JellyfinDbContext> options, ILog
     public DbSet<SavedList> SavedLists => Set<SavedList>();
 
     /// <summary>
+    /// Gets the <see cref="DbSet{TEntity}"/> containing what is on the lists but not here yet.
+    /// </summary>
+    public DbSet<SavedListWish> SavedListWishes => Set<SavedListWish>();
+
+    /// <summary>
     /// Gets the <see cref="DbSet{TEntity}"/> containing what people would like to have here.
     /// </summary>
     public DbSet<MediaRequest> MediaRequests => Set<MediaRequest>();

@@ -36,12 +36,10 @@ internal sealed class RequestLibrary
 
     public bool CanSee(Guid itemId, Guid userId) => _libraryManager.GetItemById<BaseItem>(itemId, userId) is not null;
 
-    public BaseItem? Find(MediaRequestKind kind, int externalId)
-    {
-        var provider = (kind == MediaRequestKind.Movie ? MetadataProvider.Tmdb : MetadataProvider.Tvdb).ToString();
-        var media = new FoundMedia(kind, externalId, string.Empty, null, null, null, [], true, 0, new Dictionary<string, string> { [provider] = externalId.ToString(CultureInfo.InvariantCulture) });
-        return Find([media]).GetValueOrDefault(media);
-    }
+    public BaseItem? Find(MediaRequestKind kind, int externalId) => Find([FoundMedia.Of(kind, externalId)]).Values.FirstOrDefault();
+
+    public IReadOnlyDictionary<(MediaRequestKind Kind, int ExternalId), Guid> Find(IReadOnlyList<(MediaRequestKind Kind, int ExternalId)> titles)
+        => Find(titles.Select(i => FoundMedia.Of(i.Kind, i.ExternalId)).ToList()).ToDictionary(i => (i.Key.Kind, i.Key.ExternalId), i => i.Value.Id);
 
     public IReadOnlyDictionary<FoundMedia, BaseItem> Find(IReadOnlyList<FoundMedia> found)
     {

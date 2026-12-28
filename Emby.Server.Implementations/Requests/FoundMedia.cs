@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.Json.Nodes;
 using Jellyfin.Database.Implementations.Enums;
@@ -23,6 +24,13 @@ internal sealed record FoundMedia(
     IReadOnlyDictionary<string, string> ProviderIds,
     bool IsEnded = false)
 {
+    // Just enough to look for it in the library
+    public static FoundMedia Of(MediaRequestKind kind, int externalId, string? title = null)
+    {
+        var provider = (kind == MediaRequestKind.Movie ? MetadataProvider.Tmdb : MetadataProvider.Tvdb).ToString();
+        return new FoundMedia(kind, externalId, title ?? string.Empty, null, null, null, [], false, 0, new Dictionary<string, string> { [provider] = externalId.ToString(CultureInfo.InvariantCulture) });
+    }
+
     public static FoundMedia? Read(MediaRequestKind kind, JsonObject json)
     {
         var isMovie = kind == MediaRequestKind.Movie;

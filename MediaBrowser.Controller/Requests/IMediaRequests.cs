@@ -22,6 +22,28 @@ public interface IMediaRequests
     Task<MediaSearchDto> SearchAsync(Guid userId, string term, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Gets films or series to look through that are not here.
+    /// </summary>
+    /// <param name="userId">Who is looking.</param>
+    /// <param name="kind">Whether films or series are wanted.</param>
+    /// <param name="list">Which of them.</param>
+    /// <param name="genre">The number of a genre, or null for all of them.</param>
+    /// <param name="page">Which page, starting with 1.</param>
+    /// <param name="language">The language of titles and descriptions, or null.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>One page.</returns>
+    Task<MediaDiscoverDto> DiscoverAsync(Guid userId, MediaRequestKind kind, MediaDiscoverList list, int? genre, int page, string? language, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Gets what a film or series is called.
+    /// </summary>
+    /// <param name="kind">Whether it is a film or a series.</param>
+    /// <param name="externalId">The number at TMDB or TheTVDB.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The film or series, or null when there is none.</returns>
+    Task<MediaTitleDto?> FindAsync(MediaRequestKind kind, int externalId, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Gets the seasons of a series and which of them are here.
     /// </summary>
     /// <param name="userId">Who is looking.</param>
@@ -31,7 +53,7 @@ public interface IMediaRequests
     Task<SeriesSeasonsDto?> GetSeasonsAsync(Guid userId, int externalId, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Gets what a user asked for, or everything for an administrator.
+    /// Gets what a user asked for and what friends of theirs wait for, or everything for an administrator.
     /// </summary>
     /// <param name="userId">Who is looking.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
@@ -46,9 +68,10 @@ public interface IMediaRequests
     /// <param name="externalId">The number at TMDB or TheTVDB.</param>
     /// <param name="seasons">The seasons that are wanted, or nothing for all of them.</param>
     /// <param name="wantsNewEpisodes">Whether new episodes are wanted as they come out.</param>
+    /// <param name="isHidden">Whether friends don't get to see it.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>What became of it.</returns>
-    Task<MediaAskOutcome> AskAsync(Guid userId, MediaRequestKind kind, int externalId, IReadOnlyList<int>? seasons, bool wantsNewEpisodes, CancellationToken cancellationToken);
+    Task<MediaAskOutcome> AskAsync(Guid userId, MediaRequestKind kind, int externalId, IReadOnlyList<int>? seasons, bool wantsNewEpisodes, bool isHidden, CancellationToken cancellationToken);
 
     /// <summary>
     /// Says yes, and has it downloaded.
@@ -87,6 +110,15 @@ public interface IMediaRequests
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>What became of it.</returns>
     Task<MediaAskOutcome> RetryAsync(Guid userId, Guid requestId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Shows a request to friends or hides it from them.
+    /// </summary>
+    /// <param name="userId">Who asked for it.</param>
+    /// <param name="requestId">The id of the request.</param>
+    /// <param name="isHidden">Whether friends don't get to see it.</param>
+    /// <returns>Whether this user has such a request.</returns>
+    Task<bool> SetHiddenAsync(Guid userId, Guid requestId, bool isHidden);
 
     /// <summary>
     /// Remembers that a user looked at what became of their requests.

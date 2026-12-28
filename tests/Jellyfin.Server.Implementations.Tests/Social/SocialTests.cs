@@ -5,11 +5,13 @@ using System.Threading;
 using System.Threading.Tasks;
 using Emby.Server.Implementations.Social;
 using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Server.Implementations.Tests.Item;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Session;
+using MediaBrowser.Model.Requests;
 using MediaBrowser.Model.Session;
 using MediaBrowser.Model.Social;
 using Moq;
@@ -96,6 +98,34 @@ public sealed class SocialTests : SqliteDbTestFixture
 
         Assert.True(await _lists.RemoveItemAsync(_ben.Id, list.Id, _series));
         Assert.Equal([_film], Assert.Single(await _lists.GetAsync(_anna.Id)).ItemIds);
+    }
+
+    [Fact]
+    public async Task Wish_BecomesTheFilmOnceItIsHere()
+    {
+        await BeFriends(_anna, _ben);
+        var list = await _lists.CreateAsync(_anna.Id, "Soon", [_ben.Id]);
+        var metropolis = new MediaTitleDto(MediaRequestKind.Movie, 19, "Metropolis", 1927, null);
+        var severance = new MediaTitleDto(MediaRequestKind.Series, 371980, "Severance", 2022, null);
+        Assert.False(await _lists.AddWishAsync(_carl.Id, list.Id, metropolis));
+        Assert.True(await _lists.AddWishAsync(_ben.Id, list.Id, metropolis));
+        Assert.True(await _lists.AddWishAsync(_anna.Id, list.Id, metropolis));
+        Assert.True(await _lists.AddWishAsync(_anna.Id, list.Id, severance));
+        Assert.Equal([severance, metropolis], Assert.Single(await _lists.GetAsync(_ben.Id)).Wishes);
+
+        await _lists.FillWishesAsync(_ => new Dictionary<(MediaRequestKind Kind, int ExternalId), Guid>());
+        Assert.Equal(2, Assert.Single(await _lists.GetAsync(_ben.Id)).Wishes.Count);
+
+        _told.Clear();
+        await _lists.FillWishesAsync(_ => new Dictionary<(MediaRequestKind Kind, int ExternalId), Guid> { [(MediaRequestKind.Movie, 19)] = _film });
+        var filled = Assert.Single(await _lists.GetAsync(_anna.Id));
+        Assert.Equal([_film], filled.ItemIds);
+        Assert.Equal([severance], filled.Wishes);
+        Assert.Equal(new[] { _anna.Id, _ben.Id }.Order(), _told.Select(i => i.User).Order());
+
+        Assert.False(await _lists.RemoveWishAsync(_carl.Id, list.Id, MediaRequestKind.Series, 371980));
+        Assert.True(await _lists.RemoveWishAsync(_ben.Id, list.Id, MediaRequestKind.Series, 371980));
+        Assert.Empty(Assert.Single(await _lists.GetAsync(_anna.Id)).Wishes);
     }
 
     [Fact]

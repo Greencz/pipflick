@@ -84,6 +84,11 @@ public class MediaRequest
     public bool IsNews { get; set; }
 
     /// <summary>
+    /// Gets or sets a value indicating whether friends don't see it.
+    /// </summary>
+    public bool IsHidden { get; set; }
+
+    /// <summary>
     /// Gets or sets why an administrator said no, or null.
     /// </summary>
     public string? DeclineReason { get; set; }

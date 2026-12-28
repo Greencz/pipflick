@@ -34,4 +34,9 @@ public class SavedList
     /// Gets what is in it.
     /// </summary>
     public ICollection<SavedListItem> Items { get; private set; } = new List<SavedListItem>();
+
+    /// <summary>
+    /// Gets what should be in it, but is not in the library yet.
+    /// </summary>
+    public ICollection<SavedListWish> Wishes { get; private set; } = new List<SavedListWish>();
 }

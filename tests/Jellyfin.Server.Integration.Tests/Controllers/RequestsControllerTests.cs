@@ -25,6 +25,10 @@ public sealed class RequestsControllerTests : IClassFixture<JellyfinApplicationF
         { "GET", "Requests/Search?term=metropolis" },
         { "GET", "Requests/Series/371980" },
         { "GET", "Requests/Settings" },
+        { "GET", "Requests/Discover?kind=Movie" },
+        { "POST", _request + "/Hidden?isHidden=true" },
+        { "POST", $"Lists/{Guid.NewGuid()}/Wishes/Movie/19" },
+        { "DELETE", $"Lists/{Guid.NewGuid()}/Wishes/Movie/19" },
         { "POST", "Requests" },
         { "POST", "Requests/Seen" },
         { "POST", "Requests/Settings" },
@@ -74,6 +78,8 @@ public sealed class RequestsControllerTests : IClassFixture<JellyfinApplicationF
         // Not a word about whether somebody else asked for it
         Assert.Equal(HttpStatusCode.NotFound, (await friend.DeleteAsync(_request, token)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await friend.PostAsync(_request + "/Retry", null, token)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await friend.PostAsync(_request + "/Hidden?isHidden=true", null, token)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await friend.DeleteAsync($"Lists/{Guid.NewGuid()}/Wishes/Movie/19", token)).StatusCode);
 
         Assert.Equal(HttpStatusCode.NoContent, (await owner.PostAsJsonAsync("Requests/Settings", new { NeedsApproval = true, KeepFreeGigabytes = 20 }, token)).StatusCode);
         Assert.Contains("\"NeedsApproval\":true,\"KeepFreeGigabytes\":20", await owner.GetStringAsync("Requests/Settings", token), StringComparison.Ordinal);
