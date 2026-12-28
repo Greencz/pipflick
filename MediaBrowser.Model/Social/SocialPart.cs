@@ -13,5 +13,10 @@ public enum SocialPart
     /// <summary>
     /// A list you see.
     /// </summary>
-    Lists = 1
+    Lists = 1,
+
+    /// <summary>
+    /// What somebody asked for.
+    /// </summary>
+    Requests = 2
 }

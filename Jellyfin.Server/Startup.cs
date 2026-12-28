@@ -8,6 +8,7 @@ using System.Net.Mime;
 using System.Text;
 using Emby.Server.Implementations.EntryPoints;
 using Emby.Server.Implementations.Localization;
+using Emby.Server.Implementations.Requests;
 using Emby.Server.Implementations.Session;
 using Emby.Server.Implementations.SyncPlay;
 using Jellyfin.Api.Middleware;
@@ -161,6 +162,7 @@ namespace Jellyfin.Server
             services.AddHostedService<RecordingNotifier>();
             services.AddHostedService<DeviceAccessHost>();
             services.AddHostedService(provider => provider.GetRequiredService<SubtitlePreparer>());
+            services.AddHostedService(provider => provider.GetRequiredService<MediaRequests>());
             services.AddHostedService(provider => provider.GetRequiredService<WatchTogetherManager>());
             services.AddHostedService<PlaybackHistoryRecorder>();
         }

@@ -134,6 +134,11 @@ public class JellyfinDbContext(DbContextOptions<JellyfinDbContext> options, ILog
     public DbSet<SavedList> SavedLists => Set<SavedList>();
 
     /// <summary>
+    /// Gets the <see cref="DbSet{TEntity}"/> containing what people would like to have here.
+    /// </summary>
+    public DbSet<MediaRequest> MediaRequests => Set<MediaRequest>();
+
+    /// <summary>
     /// Gets the <see cref="DbSet{TEntity}"/> containing the user data.
     /// </summary>
     public DbSet<UserData> UserData => Set<UserData>();
