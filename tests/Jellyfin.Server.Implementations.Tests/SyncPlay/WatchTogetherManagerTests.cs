@@ -14,6 +14,7 @@ using MediaBrowser.Controller.Social;
 using MediaBrowser.Controller.SyncPlay;
 using MediaBrowser.Controller.SyncPlay.PlaybackRequests;
 using MediaBrowser.Controller.SyncPlay.Requests;
+using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Session;
 using MediaBrowser.Model.SyncPlay;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -291,10 +292,27 @@ public sealed class WatchTogetherManagerTests : SqliteDbTestFixture
     [InlineData(true, true, 0, 100.0, WatchDelayReason.Connection)]
     public void DelayReason_TellsTheConnectionFromTheServer(bool isStalled, bool isBehind, double bufferedSeconds, double? converted, WatchDelayReason expected)
     {
-        var status = new WatchStatusDto { PositionTicks = _hour, IsStalled = isStalled };
         var conversion = converted is null or 0 ? null : new TranscodingInfo { CompletionPercentage = converted };
 
-        Assert.Equal(expected, WatchTogetherManager.GetDelayReason(status, isBehind, bufferedSeconds, converted is not null, conversion, 2 * _hour));
+        Assert.Equal(expected, WatchTogetherManager.GetDelayReason(isStalled, isBehind, bufferedSeconds, converted is not null, conversion, _hour, 2 * _hour));
+    }
+
+    [Theory]
+    [InlineData(null, WatchDelayReason.Connection)]
+    [InlineData(3L, WatchDelayReason.Server)]
+    public async Task Status_AfterAJump_LooksAtThePartThatIsNeeded(long? waitsForHours, WatchDelayReason expected)
+    {
+        var group = await _manager.CreateGroupAsync(_anna.Id, [_ben.Id]);
+        var anna = Session(_anna);
+        await _manager.ConnectAsync(anna, group.Id);
+        anna.PlayState = new PlayerStateInfo { PlayMethod = PlayMethod.Transcode };
+        anna.NowPlayingItem = new BaseItemDto { RunTimeTicks = 4 * _hour };
+        anna.TranscodingInfo = new TranscodingInfo { CompletionPercentage = 50 };
+        var status = new WatchStatusDto { PositionTicks = _hour, IsStalled = true };
+
+        Assert.True(await _manager.ReportStatusAsync(anna, status, true, 0, waitsForHours * _hour));
+
+        Assert.Equal(expected, status.Reason);
     }
 
     protected override void Dispose(bool disposing)

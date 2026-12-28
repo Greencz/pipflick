@@ -45,4 +45,10 @@ public class WatchTogetherStatusDto
     /// </summary>
     [Range(0, double.MaxValue)]
     public double BufferedSeconds { get; set; }
+
+    /// <summary>
+    /// Gets or sets the part of the film the device waits for, when that is not where it is. After a jump
+    /// it stays where it was until the new part arrives.
+    /// </summary>
+    public long? WaitsForTicks { get; set; }
 }

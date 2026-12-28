@@ -96,6 +96,7 @@ public interface IWatchTogetherManager
     /// <param name="status">Where it is.</param>
     /// <param name="isBehind">Whether it is behind the group.</param>
     /// <param name="bufferedSeconds">How many seconds of the film are already on the device.</param>
+    /// <param name="waitsForTicks">The part of the film the device waits for, when that is not where it is.</param>
     /// <returns>Whether the device is watching with a group.</returns>
-    Task<bool> ReportStatusAsync(SessionInfo session, WatchStatusDto status, bool isBehind, double bufferedSeconds);
+    Task<bool> ReportStatusAsync(SessionInfo session, WatchStatusDto status, bool isBehind, double bufferedSeconds, long? waitsForTicks = null);
 }

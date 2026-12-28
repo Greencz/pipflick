@@ -263,7 +263,7 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
     }
 
     /// <inheritdoc />
-    public async Task<bool> ReportStatusAsync(SessionInfo session, WatchStatusDto status, bool isBehind, double bufferedSeconds)
+    public async Task<bool> ReportStatusAsync(SessionInfo session, WatchStatusDto status, bool isBehind, double bufferedSeconds, long? waitsForTicks = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(status);
@@ -277,7 +277,7 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
         status.UserId = session.UserId;
         status.DeviceName = session.DeviceName;
         var isConverted = session.PlayState?.PlayMethod is PlayMethod.Transcode or PlayMethod.DirectStream;
-        status.Reason = GetDelayReason(status, isBehind, bufferedSeconds, isConverted, session.TranscodingInfo, session.NowPlayingItem?.RunTimeTicks);
+        status.Reason = GetDelayReason(status.IsStalled, isBehind, bufferedSeconds, isConverted, session.TranscodingInfo, waitsForTicks ?? status.PositionTicks, session.NowPlayingItem?.RunTimeTicks);
         await _sessionManager.SendMessageToUserSessions(
             live.ConnectedUsers.ToList(),
             SessionMessageType.WatchTogether,
@@ -314,16 +314,17 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
     /// <summary>
     /// Finds out what holds a device up. Internal for the tests.
     /// </summary>
-    /// <param name="status">Where the device is.</param>
-    /// <param name="isBehind">Whether it is behind the group.</param>
+    /// <param name="isStalled">Whether the picture stands still.</param>
+    /// <param name="isBehind">Whether the device is behind the group.</param>
     /// <param name="bufferedSeconds">How many seconds of the film are already on the device.</param>
     /// <param name="isConverted">Whether the server converts the film for this device.</param>
     /// <param name="conversion">How far that is, or null while nothing came out of it.</param>
+    /// <param name="neededTicks">The part of the film the device needs next.</param>
     /// <param name="runTimeTicks">The length of the film.</param>
     /// <returns>The reason.</returns>
-    internal static WatchDelayReason GetDelayReason(WatchStatusDto status, bool isBehind, double bufferedSeconds, bool isConverted, TranscodingInfo? conversion, long? runTimeTicks)
+    internal static WatchDelayReason GetDelayReason(bool isStalled, bool isBehind, double bufferedSeconds, bool isConverted, TranscodingInfo? conversion, long neededTicks, long? runTimeTicks)
     {
-        if (!status.IsStalled && !isBehind)
+        if (!isStalled && !isBehind)
         {
             return WatchDelayReason.None;
         }
@@ -331,7 +332,7 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
         if (bufferedSeconds >= LowBufferSeconds)
         {
             // Enough is there. Whoever still stands still has a slow device, the others are catching up.
-            return status.IsStalled ? WatchDelayReason.Device : WatchDelayReason.None;
+            return isStalled ? WatchDelayReason.Device : WatchDelayReason.None;
         }
 
         if (!isConverted)
@@ -347,7 +348,7 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
         // The conversion stops by itself when it is far enough ahead, so being close means it is slow
         if (share < 100 && runTimeTicks is { } length)
         {
-            var aheadSeconds = TimeSpan.FromTicks((long)(length * share / 100) - status.PositionTicks).TotalSeconds;
+            var aheadSeconds = TimeSpan.FromTicks((long)(length * share / 100) - neededTicks).TotalSeconds;
             if (aheadSeconds < SlowConversionSeconds)
             {
                 return WatchDelayReason.Server;

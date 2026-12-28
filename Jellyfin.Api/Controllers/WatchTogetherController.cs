@@ -192,7 +192,7 @@ public class WatchTogetherController : BaseJellyfinApiController
             IsPlaying = request.IsPlaying,
             IsStalled = request.IsStalled
         };
-        return Answer(await _watchTogetherManager.ReportStatusAsync(session, status, request.IsBehind, request.BufferedSeconds).ConfigureAwait(false));
+        return Answer(await _watchTogetherManager.ReportStatusAsync(session, status, request.IsBehind, request.BufferedSeconds, request.WaitsForTicks).ConfigureAwait(false));
     }
 
     private ActionResult Answer(bool found) => found ? NoContent() : NotFound();
