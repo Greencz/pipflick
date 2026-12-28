@@ -95,6 +95,8 @@
     "TaskKeyframeExtractor": "Vytahovač klíčových snímků",
     "External": "Externí",
     "HearingImpaired": "Sluchově postižení",
+    "TaskPrepareSubtitles": "Připravit titulky",
+    "TaskPrepareSubtitlesDescription": "Předem vytáhne titulky z video souborů, aby se po spuštění filmu zobrazily hned.",
     "TaskRefreshTrickplayImages": "Generovat obrázky pro Trickplay",
     "TaskRefreshTrickplayImagesDescription": "Obrázky Trickplay se používají k zobrazení náhledů u videí v knihovnách, kde je to povoleno.",
     "TaskAudioNormalization": "Normalizace zvuku",

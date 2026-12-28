@@ -130,4 +130,42 @@ public class MediaStreamSelectorTests
 
         Assert.Equal(3, MediaStreamSelector.GetDefaultSubtitleStreamIndex(streams, ["pt-br", "por"], SubtitlePlaybackMode.Always, "eng"));
     }
+
+    [Fact]
+    public void GetDefaultSubtitleStreamIndex_SmartWithForeignAudio_PrefersFullOverForced()
+    {
+        var streams = new MediaStream[]
+        {
+            new() { Index = 2, Type = MediaStreamType.Subtitle, Language = "cze", IsForced = true, IsDefault = true },
+            new() { Index = 3, Type = MediaStreamType.Subtitle, Language = "cze" }
+        };
+
+        Assert.Equal(3, MediaStreamSelector.GetDefaultSubtitleStreamIndex(streams, ["cze"], SubtitlePlaybackMode.Smart, "eng"));
+    }
+
+    [Fact]
+    public void GetDefaultSubtitleStreamIndex_SmartOnlyForcedAvailable_UsesForced()
+    {
+        var streams = new MediaStream[]
+        {
+            new() { Index = 2, Type = MediaStreamType.Subtitle, Language = "cze", IsForced = true },
+            new() { Index = 3, Type = MediaStreamType.Subtitle, Language = "eng" }
+        };
+
+        Assert.Equal(2, MediaStreamSelector.GetDefaultSubtitleStreamIndex(streams, ["cze"], SubtitlePlaybackMode.Smart, "eng"));
+    }
+
+    [Theory]
+    [InlineData("cze", 3)]
+    [InlineData("fre", 1)]
+    public void GetDefaultSubtitleStreamIndex_DefaultMode_PrefersFlaggedTrackInPreferredLanguage(string preferredLanguage, int expectedIndex)
+    {
+        var streams = new MediaStream[]
+        {
+            new() { Index = 1, Type = MediaStreamType.Subtitle, Language = "ger", IsExternal = true, Path = "film.ger.srt" },
+            new() { Index = 3, Type = MediaStreamType.Subtitle, Language = "cze", IsDefault = true }
+        };
+
+        Assert.Equal(expectedIndex, MediaStreamSelector.GetDefaultSubtitleStreamIndex(streams, [preferredLanguage], SubtitlePlaybackMode.Default, "eng"));
+    }
 }

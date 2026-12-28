@@ -129,6 +129,7 @@ public class SubtitleControllerTests
             libraryManager.Object,
             Mock.Of<ISubtitleManager>(),
             subtitleEncoder.Object,
+            Mock.Of<ISubtitlePreparer>(),
             mediaSourceManager.Object,
             Mock.Of<IProviderManager>(),
             fileSystem.Object,

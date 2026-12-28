@@ -99,6 +99,27 @@ public sealed class SubtitleCacheMetadataTests : IDisposable
         Assert.False(_encoder.IsCachedSubtitleFresh(_cachePath, source, source.MediaStreams[3]));
     }
 
+    [Fact]
+    public void Cache_TrackWithoutLines_IsFreshOnlyWithMetadata()
+    {
+        var source = CreateSource();
+        File.WriteAllText(_cachePath, string.Empty);
+        Assert.False(_encoder.IsCachedSubtitleFresh(_cachePath, source, source.MediaStreams[3]));
+
+        _encoder.WriteCacheMeta(_cachePath, source, source.MediaStreams[3]);
+        Assert.True(_encoder.IsCachedSubtitleFresh(_cachePath, source, source.MediaStreams[3]));
+    }
+
+    [Theory]
+    [InlineData("json")]
+    [InlineData("vtt")]
+    public void ConvertSubtitles_TrackWithoutLines_GivesEmptySubtitles(string format)
+    {
+        using var input = new MemoryStream();
+        using var output = _encoder.ConvertSubtitles(input, new SubtitleEncoder.SubtitleInfo { Path = _cachePath, Format = "srt" }, format, 0, 0, false);
+        Assert.NotEqual(0, output.Length);
+    }
+
     private MediaSourceInfo CreateSource() => new()
     {
         Path = _sourcePath,

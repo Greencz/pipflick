@@ -44,6 +44,7 @@ public class SubtitleController : BaseJellyfinApiController
     private readonly ILibraryManager _libraryManager;
     private readonly ISubtitleManager _subtitleManager;
     private readonly ISubtitleEncoder _subtitleEncoder;
+    private readonly ISubtitlePreparer _subtitlePreparer;
     private readonly IMediaSourceManager _mediaSourceManager;
     private readonly IProviderManager _providerManager;
     private readonly IFileSystem _fileSystem;
@@ -56,6 +57,7 @@ public class SubtitleController : BaseJellyfinApiController
     /// <param name="libraryManager">Instance of <see cref="ILibraryManager"/> interface.</param>
     /// <param name="subtitleManager">Instance of <see cref="ISubtitleManager"/> interface.</param>
     /// <param name="subtitleEncoder">Instance of <see cref="ISubtitleEncoder"/> interface.</param>
+    /// <param name="subtitlePreparer">Instance of <see cref="ISubtitlePreparer"/> interface.</param>
     /// <param name="mediaSourceManager">Instance of <see cref="IMediaSourceManager"/> interface.</param>
     /// <param name="providerManager">Instance of <see cref="IProviderManager"/> interface.</param>
     /// <param name="fileSystem">Instance of <see cref="IFileSystem"/> interface.</param>
@@ -65,6 +67,7 @@ public class SubtitleController : BaseJellyfinApiController
         ILibraryManager libraryManager,
         ISubtitleManager subtitleManager,
         ISubtitleEncoder subtitleEncoder,
+        ISubtitlePreparer subtitlePreparer,
         IMediaSourceManager mediaSourceManager,
         IProviderManager providerManager,
         IFileSystem fileSystem,
@@ -74,6 +77,7 @@ public class SubtitleController : BaseJellyfinApiController
         _libraryManager = libraryManager;
         _subtitleManager = subtitleManager;
         _subtitleEncoder = subtitleEncoder;
+        _subtitlePreparer = subtitlePreparer;
         _mediaSourceManager = mediaSourceManager;
         _providerManager = providerManager;
         _fileSystem = fileSystem;
@@ -103,6 +107,28 @@ public class SubtitleController : BaseJellyfinApiController
         }
 
         await _subtitleManager.DeleteSubtitles(item, index).ConfigureAwait(false);
+        return NoContent();
+    }
+
+    /// <summary>
+    /// Prepares the subtitles inside a video file, so they are ready when it is played.
+    /// </summary>
+    /// <param name="itemId">The item id.</param>
+    /// <response code="204">Subtitles will be prepared soon.</response>
+    /// <response code="404">Item not found.</response>
+    /// <returns>A <see cref="NoContentResult"/>.</returns>
+    [HttpPost("Videos/{itemId}/Subtitles/Prepare")]
+    [Authorize]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult PrepareSubtitles([FromRoute, Required] Guid itemId)
+    {
+        if (_libraryManager.GetItemById<Video>(itemId, User.GetUserId()) is null)
+        {
+            return NotFound();
+        }
+
+        _subtitlePreparer.Queue(itemId);
         return NoContent();
     }
 

@@ -56,7 +56,11 @@ namespace Emby.Server.Implementations.Library
             if (mode == SubtitlePlaybackMode.Default)
             {
                 // Load subtitles according to external, default and forced flags.
-                stream = sortedStreams.FirstOrDefault(x => x.IsExternal || x.IsDefault || x.IsForced);
+                // Among those, a track the user can read wins over one in another language.
+                var flaggedStreams = sortedStreams.Where(x => x.IsExternal || x.IsDefault || x.IsForced).ToList();
+                stream = flaggedStreams.FirstOrDefault(x => !x.IsForced && MatchesPreferredLanguage(x.Language, preferredLanguages))
+                    ?? flaggedStreams.FirstOrDefault(x => MatchesPreferredLanguage(x.Language, preferredLanguages))
+                    ?? flaggedStreams.FirstOrDefault();
             }
             else if (mode == SubtitlePlaybackMode.Smart)
             {
@@ -65,7 +69,9 @@ namespace Emby.Server.Implementations.Library
                 // If the audio language is one of the user's preferred subtitle languages behave like OnlyForced.
                 if (!preferredLanguages.Contains(audioTrackLanguage, StringComparison.OrdinalIgnoreCase))
                 {
-                    stream = sortedStreams.FirstOrDefault(x => MatchesPreferredLanguage(x.Language, preferredLanguages));
+                    // The audio is in a language the user doesn't prefer, so forced subtitles alone are not enough.
+                    stream = sortedStreams.FirstOrDefault(x => !x.IsForced && MatchesPreferredLanguage(x.Language, preferredLanguages))
+                        ?? sortedStreams.FirstOrDefault(x => MatchesPreferredLanguage(x.Language, preferredLanguages));
                 }
                 else
                 {

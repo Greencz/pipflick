@@ -83,7 +83,10 @@ namespace MediaBrowser.MediaEncoding.Subtitles
             long endTimeTicks,
             bool preserveOriginalTimestamps)
         {
-            var subtitle = _subtitleParser.Parse(stream, inputInfo.Format);
+            // A track without a single line is normal, e.g. forced subtitles in a film that needs none
+            var subtitle = stream.CanSeek && stream.Length == 0
+                ? new Subtitle()
+                : _subtitleParser.Parse(stream, inputInfo.Format);
 
             FilterEvents(subtitle, startTimeTicks, endTimeTicks, preserveOriginalTimestamps);
 
@@ -392,12 +395,7 @@ namespace MediaBrowser.MediaEncoding.Subtitles
                 return false;
             }
 
-            var cacheInfo = _fileSystem.GetFileInfo(cachePath);
-            if (cacheInfo.Length == 0)
-            {
-                return false;
-            }
-
+            // An empty file with metadata is a track without lines. Without metadata it is a failed extraction.
             var metaPath = GetCacheMetaPath(cachePath);
             if (!File.Exists(metaPath))
             {
@@ -644,12 +642,12 @@ namespace MediaBrowser.MediaEncoding.Subtitles
                         outputPath.EscapeProcessArgument());
                 }
 
-                await ExtractSubtitlesForFile(inputPath, args, outputStreams.Keys.ToArray(), cancellationToken).ConfigureAwait(false);
-
-                foreach (var (outputPath, subtitleStream) in outputStreams)
-                {
-                    WriteCacheMeta(outputPath, mediaSource, subtitleStream);
-                }
+                await ExtractSubtitlesForFile(
+                    inputPath,
+                    args,
+                    outputStreams.Keys.ToArray(),
+                    cancellationToken,
+                    outputPath => WriteCacheMeta(outputPath, mediaSource, outputStreams[outputPath])).ConfigureAwait(false);
             }
         }
 
@@ -704,20 +702,24 @@ namespace MediaBrowser.MediaEncoding.Subtitles
 
             if (outputStreams.Count > 0)
             {
-                await ExtractSubtitlesForFile(inputPath, args, outputStreams.Keys.ToArray(), cancellationToken).ConfigureAwait(false);
-
-                foreach (var (outputPath, subtitleStream) in outputStreams)
-                {
-                    WriteCacheMeta(outputPath, mediaSource, subtitleStream);
-                }
+                await ExtractSubtitlesForFile(
+                    inputPath,
+                    args,
+                    outputStreams.Keys.ToArray(),
+                    cancellationToken,
+                    outputPath => WriteCacheMeta(outputPath, mediaSource, outputStreams[outputPath])).ConfigureAwait(false);
             }
         }
+
+        private static bool IsTextSubtitleFile(string path)
+            => Path.GetExtension(path) is ".srt" or ".ass" or ".ssa";
 
         private async Task ExtractSubtitlesForFile(
             string inputPath,
             string args,
             IReadOnlyList<string> outputPaths,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            Action<string>? onExtracted = null)
         {
             var (exitCode, ffmpegError) = await RunSubtitleExtractionProcess(args, cancellationToken).ConfigureAwait(false);
 
@@ -747,7 +749,18 @@ namespace MediaBrowser.MediaEncoding.Subtitles
             {
                 foreach (var outputPath in outputPaths)
                 {
-                    if (!File.Exists(outputPath) || _fileSystem.GetFileInfo(outputPath).Length == 0)
+                    var isEmpty = !File.Exists(outputPath) || _fileSystem.GetFileInfo(outputPath).Length == 0;
+
+                    // ffmpeg read the whole file without an error, so a text track without output has no lines.
+                    // Keep that answer: one such track must not fail the others, or make every request read the film again.
+                    if (isEmpty && onExtracted is not null && IsTextSubtitleFile(outputPath) && File.Exists(outputPath))
+                    {
+                        _logger.LogInformation("Subtitle track has no lines: {InputPath} to {OutputPath}", inputPath, outputPath);
+                        onExtracted(outputPath);
+                        continue;
+                    }
+
+                    if (isEmpty)
                     {
                         _logger.LogError("ffmpeg subtitle extraction failed for {InputPath} to {OutputPath}", inputPath, outputPath);
                         failed = true;
@@ -774,6 +787,7 @@ namespace MediaBrowser.MediaEncoding.Subtitles
                     }
 
                     _logger.LogInformation("ffmpeg subtitle extraction completed for {InputPath} to {OutputPath}", inputPath, outputPath);
+                    onExtracted?.Invoke(outputPath);
                 }
             }
 
