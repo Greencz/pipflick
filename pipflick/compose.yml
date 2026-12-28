@@ -1,0 +1,18 @@
+# PipFlick next to an existing Jellyfin. It gets its own port and its own copy of the settings,
+# so the old one keeps running unchanged until you switch it off yourself.
+services:
+  pipflick:
+    image: ghcr.io/greencz/pipflick:latest
+    container_name: pipflick
+    restart: unless-stopped
+    ports:
+      - "8097:8096"
+    volumes:
+      # A COPY of Jellyfin's settings folder, never the original: the database is changed on the first start
+      - /mnt/user/appdata/pipflick:/config
+      - /mnt/user/appdata/pipflick-cache:/cache
+      # Exactly the same lines for films and series as in the Jellyfin container
+      - /mnt/user/media:/media
+    devices:
+      # The graphics part of the N100, for converting video
+      - /dev/dri:/dev/dri

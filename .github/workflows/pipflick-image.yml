@@ -1,0 +1,79 @@
+name: PipFlick image
+
+# Builds ghcr.io/greencz/pipflick from this repository and Greencz/pipflick-web.
+# A push here builds at once. Changes in the web repository are picked up every night, or by starting this by hand.
+on:
+  push:
+    branches: [next]
+  schedule:
+    - cron: '20 2 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: pipflick-image
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/greencz/pipflick
+
+jobs:
+  image:
+    if: github.repository == 'Greencz/pipflick'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: server
+      - uses: actions/checkout@v4
+        with:
+          repository: Greencz/pipflick-web
+          ref: next
+          path: web
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Look whether these two versions were built already
+        id: version
+        run: |
+          tag="$(git -C server rev-parse --short=9 HEAD)-$(git -C web rev-parse --short=9 HEAD)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if docker manifest inspect "$IMAGE:$tag" > /dev/null 2>&1; then echo "built=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Build
+        if: steps.version.outputs.built != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: server
+          file: server/pipflick/Dockerfile
+          build-contexts: web-source=web
+          platforms: linux/amd64
+          load: true
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.version.outputs.tag }}
+            ${{ env.IMAGE }}:latest
+          labels: |
+            org.opencontainers.image.version=${{ steps.version.outputs.tag }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Start it once, so that nothing broken is published
+        if: steps.version.outputs.built != 'true'
+        run: |
+          docker run -d --name try -p 8096:8096 "$IMAGE:latest"
+          for i in $(seq 1 90); do
+            [ "$(curl -s -m 2 http://127.0.0.1:8096/health)" = Healthy ] && ok=1 && break
+            sleep 1
+          done
+          [ -n "$ok" ] || { docker logs --tail 80 try; exit 1; }
+          curl -sf http://127.0.0.1:8096/web/ | grep -q '<title>PipFlick' || { echo 'The web app is missing'; exit 1; }
+      - name: Publish
+        if: steps.version.outputs.built != 'true'
+        run: |
+          docker push "$IMAGE:${{ steps.version.outputs.tag }}"
+          docker push "$IMAGE:latest"
