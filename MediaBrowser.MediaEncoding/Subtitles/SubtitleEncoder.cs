@@ -23,6 +23,8 @@ using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.IO;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
+using MediaBrowser.Controller.Subtitles;
+using MediaBrowser.MediaEncoding.Subtitles.Fit;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.IO;
@@ -45,6 +47,7 @@ namespace MediaBrowser.MediaEncoding.Subtitles
         private readonly ISubtitleParser _subtitleParser;
         private readonly IPathManager _pathManager;
         private readonly IServerConfigurationManager _serverConfigurationManager;
+        private readonly ISubtitleFits _subtitleFits;
 
         /// <summary>
         /// The _semaphoreLocks.
@@ -63,7 +66,8 @@ namespace MediaBrowser.MediaEncoding.Subtitles
             IMediaSourceManager mediaSourceManager,
             ISubtitleParser subtitleParser,
             IPathManager pathManager,
-            IServerConfigurationManager serverConfigurationManager)
+            IServerConfigurationManager serverConfigurationManager,
+            ISubtitleFits subtitleFits)
         {
             _logger = logger;
             _fileSystem = fileSystem;
@@ -73,6 +77,7 @@ namespace MediaBrowser.MediaEncoding.Subtitles
             _subtitleParser = subtitleParser;
             _pathManager = pathManager;
             _serverConfigurationManager = serverConfigurationManager;
+            _subtitleFits = subtitleFits;
         }
 
         internal MemoryStream ConvertSubtitles(
@@ -81,12 +86,19 @@ namespace MediaBrowser.MediaEncoding.Subtitles
             string outputFormat,
             long startTimeTicks,
             long endTimeTicks,
-            bool preserveOriginalTimestamps)
+            bool preserveOriginalTimestamps,
+            SubtitleCorrection? correction = null)
         {
-            // A track without a single line is normal, e.g. forced subtitles in a film that needs none
-            var subtitle = stream.CanSeek && stream.Length == 0
-                ? new Subtitle()
-                : _subtitleParser.Parse(stream, inputInfo.Format);
+            var subtitle = Parse(stream, inputInfo);
+            if (correction is not null)
+            {
+                foreach (var line in subtitle.Paragraphs)
+                {
+                    var (start, end) = correction.Apply(line.StartTime.TimeSpan, line.EndTime.TimeSpan);
+                    line.StartTime = new TimeCode(start);
+                    line.EndTime = new TimeCode(end);
+                }
+            }
 
             FilterEvents(subtitle, startTimeTicks, endTimeTicks, preserveOriginalTimestamps);
 
@@ -140,6 +152,8 @@ namespace MediaBrowser.MediaEncoding.Subtitles
             var (stream, info) = await GetSubtitleStream(mediaSource, subtitleStream, cancellationToken)
                         .ConfigureAwait(false);
 
+            var correction = GetCorrection(mediaSource, subtitleStream);
+
             // Return the original if the same format is being requested
             // Character encoding was already handled in GetSubtitleStream
             // ASS is a superset of SSA, skipping the conversion and preserving the styles
@@ -147,14 +161,48 @@ namespace MediaBrowser.MediaEncoding.Subtitles
                 || (string.Equals(info.Format, SubtitleFormat.SSA, StringComparison.OrdinalIgnoreCase)
                     && string.Equals(outputFormat, SubtitleFormat.ASS, StringComparison.OrdinalIgnoreCase)))
             {
-                return stream;
+                if (correction is null)
+                {
+                    return stream;
+                }
+
+                using var reader = new StreamReader(stream, Encoding.UTF8);
+                var text = await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+                return new MemoryStream(Encoding.UTF8.GetBytes(SubtitleTimesRewriter.Rewrite(text, correction)));
             }
 
             using (stream)
             {
-                return ConvertSubtitles(stream, info, outputFormat, startTimeTicks, endTimeTicks, preserveOriginalTimestamps);
+                return ConvertSubtitles(stream, info, outputFormat, startTimeTicks, endTimeTicks, preserveOriginalTimestamps, correction);
             }
         }
+
+        /// <inheritdoc />
+        public async Task<IReadOnlyList<SubtitleLine>> GetLinesAsync(MediaSourceInfo mediaSource, MediaStream subtitleStream, CancellationToken cancellationToken)
+        {
+            var (stream, info) = await GetSubtitleStream(mediaSource, subtitleStream, cancellationToken).ConfigureAwait(false);
+            await using (stream.ConfigureAwait(false))
+            {
+                return Parse(stream, info).Paragraphs.Select(i => new SubtitleLine(i.StartTime.TimeSpan, i.EndTime.TimeSpan, i.Text)).ToList();
+            }
+        }
+
+        /// <summary>
+        /// The file may have been replaced since it was checked, and then it needs another correction or none.
+        /// </summary>
+        private SubtitleCorrection? GetCorrection(MediaSourceInfo mediaSource, MediaStream stream)
+            => Guid.TryParse(mediaSource.Id, out var itemId)
+                && _subtitleFits.Get(itemId, stream, mediaSource.MediaStreams)?.Correction is { } correction
+                && string.Equals(
+                    _subtitleFits.GetFingerprint(itemId, SubtitleTrackKey.Get(stream, mediaSource.MediaStreams)),
+                    SubtitleFitChecker.GetFingerprint(mediaSource.Path, stream),
+                    StringComparison.Ordinal)
+                ? correction
+                : null;
+
+        // A track without a single line is normal, e.g. forced subtitles in a film that needs none
+        private Subtitle Parse(Stream stream, SubtitleInfo info)
+            => stream.CanSeek && stream.Length == 0 ? new Subtitle() : _subtitleParser.Parse(stream, info.Format);
 
         private async Task<(Stream Stream, SubtitleInfo Info)> GetSubtitleStream(
             MediaSourceInfo mediaSource,

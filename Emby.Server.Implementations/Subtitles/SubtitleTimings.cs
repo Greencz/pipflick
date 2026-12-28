@@ -19,6 +19,11 @@ namespace Emby.Server.Implementations.Subtitles;
 /// </summary>
 public class SubtitleTimings : ISubtitleTimings
 {
+    /// <summary>
+    /// People hardly move subtitles more precisely than this, in milliseconds.
+    /// </summary>
+    private const int NotWorthMoving = 400;
+
     private readonly IDbContextFactory<JellyfinDbContext> _dbProvider;
     private readonly IMediaSourceManager _mediaSourceManager;
 
@@ -31,21 +36,6 @@ public class SubtitleTimings : ISubtitleTimings
     {
         _dbProvider = dbProvider;
         _mediaSourceManager = mediaSourceManager;
-    }
-
-    /// <summary>
-    /// The index changes when files are added next to the film. The name of a file and the order inside the film do not.
-    /// </summary>
-    /// <param name="stream">The subtitle track.</param>
-    /// <param name="tracks">All subtitle tracks of the film.</param>
-    /// <returns>What it is remembered by.</returns>
-    public static string GetTrackKey(MediaStream stream, IReadOnlyList<MediaStream> tracks)
-    {
-        ArgumentNullException.ThrowIfNull(stream);
-        var key = stream.IsExternal && !string.IsNullOrEmpty(stream.Path)
-            ? Path.GetFileName(stream.Path)
-            : FormattableString.Invariant($"#{tracks.Count(i => !i.IsExternal && i.Index < stream.Index)} {stream.Codec} {stream.Language}");
-        return key.Length > 400 ? key[^400..] : key;
     }
 
     /// <inheritdoc />
@@ -71,8 +61,8 @@ public class SubtitleTimings : ISubtitleTimings
 
         var tracks = GetTracks(video);
         return tracks
-            .Where(i => saved.ContainsKey(GetTrackKey(i, tracks)))
-            .Select(i => new SubtitleTimingDto(i.Index, saved[GetTrackKey(i, tracks)]))
+            .Where(i => saved.ContainsKey(SubtitleTrackKey.Get(i, tracks)))
+            .Select(i => new SubtitleTimingDto(i.Index, saved[SubtitleTrackKey.Get(i, tracks)]))
             .ToList();
     }
 
@@ -88,7 +78,7 @@ public class SubtitleTimings : ISubtitleTimings
             return false;
         }
 
-        var track = GetTrackKey(stream, tracks);
+        var track = SubtitleTrackKey.Get(stream, tracks);
         var dbContext = await _dbProvider.CreateDbContextAsync().ConfigureAwait(false);
         await using (dbContext.ConfigureAwait(false))
         {
@@ -124,6 +114,29 @@ public class SubtitleTimings : ISubtitleTimings
                 .Where(i => i.ItemId.Equals(itemId) && i.Track == track)
                 .ExecuteDeleteAsync()
                 .ConfigureAwait(false);
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task RebaseAsync(Guid itemId, string track, int? milliseconds)
+    {
+        var dbContext = await _dbProvider.CreateDbContextAsync().ConfigureAwait(false);
+        await using (dbContext.ConfigureAwait(false))
+        {
+            var entries = await dbContext.SubtitleTimings
+                .Where(i => i.ItemId.Equals(itemId) && i.Track == track)
+                .ToListAsync()
+                .ConfigureAwait(false);
+            foreach (var entry in entries)
+            {
+                entry.Milliseconds -= milliseconds ?? entry.Milliseconds;
+                if (Math.Abs(entry.Milliseconds) < NotWorthMoving)
+                {
+                    dbContext.SubtitleTimings.Remove(entry);
+                }
+            }
+
+            await dbContext.SaveChangesAsync().ConfigureAwait(false);
         }
     }
 

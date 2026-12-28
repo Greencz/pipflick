@@ -2,10 +2,12 @@
 
 #pragma warning disable CS1591
 
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Subtitles;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
 
@@ -61,5 +63,14 @@ namespace MediaBrowser.Controller.MediaEncoding
         /// <param name="cancellationToken">The cancellation token.</param>
         /// <returns>Task.</returns>
         Task ExtractAllExtractableSubtitles(MediaSourceInfo mediaSource, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Gets the lines the way they are in the file, without anything the server would correct.
+        /// </summary>
+        /// <param name="mediaSource">The media source.</param>
+        /// <param name="subtitleStream">The subtitle stream.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>The lines.</returns>
+        Task<IReadOnlyList<SubtitleLine>> GetLinesAsync(MediaSourceInfo mediaSource, MediaStream subtitleStream, CancellationToken cancellationToken);
     }
 }

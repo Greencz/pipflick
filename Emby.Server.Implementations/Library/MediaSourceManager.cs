@@ -30,6 +30,7 @@ using MediaBrowser.Controller.LiveTv;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Providers;
+using MediaBrowser.Controller.Subtitles;
 using MediaBrowser.Model.Dlna;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
@@ -58,6 +59,7 @@ namespace Emby.Server.Implementations.Library
         private readonly IDirectoryService _directoryService;
         private readonly IMediaStreamRepository _mediaStreamRepository;
         private readonly IMediaAttachmentRepository _mediaAttachmentRepository;
+        private readonly ISubtitleFits _subtitleFits;
         private readonly ConcurrentDictionary<string, ILiveStream> _openStreams = new ConcurrentDictionary<string, ILiveStream>(StringComparer.OrdinalIgnoreCase);
         private readonly AsyncNonKeyedLocker _liveStreamLocker = new(1);
         private readonly JsonSerializerOptions _jsonOptions = JsonDefaults.Options;
@@ -77,7 +79,8 @@ namespace Emby.Server.Implementations.Library
             IMediaEncoder mediaEncoder,
             IDirectoryService directoryService,
             IMediaStreamRepository mediaStreamRepository,
-            IMediaAttachmentRepository mediaAttachmentRepository)
+            IMediaAttachmentRepository mediaAttachmentRepository,
+            ISubtitleFits subtitleFits)
         {
             _appHost = appHost;
             _itemRepo = itemRepo;
@@ -92,6 +95,7 @@ namespace Emby.Server.Implementations.Library
             _directoryService = directoryService;
             _mediaStreamRepository = mediaStreamRepository;
             _mediaAttachmentRepository = mediaAttachmentRepository;
+            _subtitleFits = subtitleFits;
         }
 
         public void AddParts(IEnumerable<IMediaSourceProvider> providers)
@@ -513,13 +517,19 @@ namespace Emby.Server.Implementations.Library
                 ? null
                 : source.MediaStreams.Where(i => i.Type == MediaStreamType.Audio && i.Index == defaultAudioIndex).Select(i => i.Language).FirstOrDefault();
 
-            source.DefaultSubtitleStreamIndex = MediaStreamSelector.GetDefaultSubtitleStreamIndex(
-                source.MediaStreams,
-                preferredSubs,
-                user.SubtitleMode,
-                audioLanguage);
+            // Subtitles of another film are never chosen, and doubtful ones only when no better ones qualify
+            IReadOnlyList<MediaStream> streams = source.MediaStreams;
+            foreach (var isOnlyBest in (bool[])[true, false])
+            {
+                streams = Guid.TryParse(source.Id, out var sourceId) ? _subtitleFits.GetGood(sourceId, source.MediaStreams, isOnlyBest) : source.MediaStreams;
+                source.DefaultSubtitleStreamIndex = MediaStreamSelector.GetDefaultSubtitleStreamIndex(streams, preferredSubs, user.SubtitleMode, audioLanguage);
+                if (source.DefaultSubtitleStreamIndex is not null)
+                {
+                    break;
+                }
+            }
 
-            MediaStreamSelector.SetSubtitleStreamScores(source.MediaStreams, preferredSubs, user.SubtitleMode, audioLanguage);
+            MediaStreamSelector.SetSubtitleStreamScores(streams, preferredSubs, user.SubtitleMode, audioLanguage);
         }
 
         private void SetDefaultAudioStreamIndex(MediaSourceInfo source, UserItemData userData, User user, bool allowRememberingSelection, string originalLanguage)

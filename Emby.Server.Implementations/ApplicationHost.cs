@@ -623,6 +623,8 @@ namespace Emby.Server.Implementations
             serviceCollection.AddSingleton<IConnectedApps, ConnectedAppsManager>();
             serviceCollection.AddSingleton<ISubtitleFinder, BazarrSubtitleFinder>();
             serviceCollection.AddSingleton<ISubtitleTimings, SubtitleTimings>();
+            serviceCollection.AddSingleton<ISubtitleFits, SubtitleFits>();
+            serviceCollection.AddSingleton<ISubtitleFitChecker, MediaBrowser.MediaEncoding.Subtitles.Fit.SubtitleFitChecker>();
 
             serviceCollection.AddSingleton<IUserViewManager, UserViewManager>();
 

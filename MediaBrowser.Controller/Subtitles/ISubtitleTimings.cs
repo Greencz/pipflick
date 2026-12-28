@@ -35,4 +35,13 @@ public interface ISubtitleTimings
     /// <param name="path">The subtitle file.</param>
     /// <returns>A task.</returns>
     Task ForgetAsync(Guid itemId, string path);
+
+    /// <summary>
+    /// Keeps what everybody sees the same after the server itself moved the subtitles.
+    /// </summary>
+    /// <param name="itemId">The film or episode.</param>
+    /// <param name="track">What the track is remembered by.</param>
+    /// <param name="milliseconds">By how much the server moved them, or null when it was not by the same amount everywhere.</param>
+    /// <returns>A task.</returns>
+    Task RebaseAsync(Guid itemId, string track, int? milliseconds);
 }

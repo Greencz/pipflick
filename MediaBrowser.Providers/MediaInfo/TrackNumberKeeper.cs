@@ -1,13 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.IO;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Entities;
-using System.Globalization;
-using System.IO;
 using Microsoft.Extensions.Logging;
 
 namespace MediaBrowser.Providers.MediaInfo;
@@ -72,8 +72,13 @@ public class TrackNumberKeeper
     /// <param name="streams">The tracks of the film.</param>
     /// <param name="files">The subtitle files next to it.</param>
     /// <param name="oldStreams">The tracks before the change.</param>
-    public static void AddFiles(List<MediaStream> streams, IReadOnlyList<MediaStream> files, IReadOnlyList<MediaStream> oldStreams)
-        => streams.AddRange(files.OrderBy(file => oldStreams.FirstOrDefault(i => IsSameTrack(i, file))?.Index ?? int.MaxValue));
+    public static void AddFiles(ICollection<MediaStream> streams, IReadOnlyList<MediaStream> files, IReadOnlyList<MediaStream> oldStreams)
+    {
+        foreach (var file in files.OrderBy(file => oldStreams.FirstOrDefault(i => IsSameTrack(i, file))?.Index ?? int.MaxValue))
+        {
+            streams.Add(file);
+        }
+    }
 
     /// <summary>
     /// Moves every user's remembered tracks to their new numbers.

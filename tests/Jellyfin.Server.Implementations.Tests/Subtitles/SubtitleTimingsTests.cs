@@ -59,6 +59,21 @@ public sealed class SubtitleTimingsTests : SqliteDbTestFixture
         Assert.Empty(await _timings.GetAsync(_ben.Id, _film));
     }
 
+    [Fact]
+    public async Task Rebase_ServerMovedThem_KeepsWhatPeopleSee()
+    {
+        await _timings.SetAsync(_anna.Id, _film, new SubtitleTimingDto(3, 7200));
+        await _timings.SetAsync(_ben.Id, _film, new SubtitleTimingDto(3, 9000));
+        await _timings.SetAsync(_ben.Id, _film, new SubtitleTimingDto(2, 500));
+
+        await _timings.RebaseAsync(_film.Id, "film.en.srt", 7300);
+        Assert.Empty(await _timings.GetAsync(_anna.Id, _film));
+        Assert.Equal([new(2, 500), new(3, 1700)], await _timings.GetAsync(_ben.Id, _film));
+
+        await _timings.RebaseAsync(_film.Id, "film.en.srt", null);
+        Assert.Equal([new(2, 500)], await _timings.GetAsync(_ben.Id, _film));
+    }
+
     private static MediaStream Inside(int index) => new() { Type = MediaStreamType.Subtitle, Index = index, Codec = "subrip", Language = "eng" };
 
     private static MediaStream File(int index, string path) => new() { Type = MediaStreamType.Subtitle, Index = index, IsExternal = true, Path = path };

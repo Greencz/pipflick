@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
+using System.Linq;
 using System.Threading.Tasks;
 using Jellyfin.Api.Extensions;
 using MediaBrowser.Controller.Entities;
@@ -28,6 +29,8 @@ public class SubtitleFinderController : BaseJellyfinApiController
     private readonly ILibraryManager _libraryManager;
     private readonly ISubtitleFinder _subtitleFinder;
     private readonly ISubtitleTimings _subtitleTimings;
+    private readonly ISubtitleFitChecker _fitChecker;
+    private readonly ISubtitlePreparer _subtitlePreparer;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SubtitleFinderController"/> class.
@@ -35,11 +38,20 @@ public class SubtitleFinderController : BaseJellyfinApiController
     /// <param name="libraryManager">Instance of the <see cref="ILibraryManager"/> interface.</param>
     /// <param name="subtitleFinder">Instance of the <see cref="ISubtitleFinder"/> interface.</param>
     /// <param name="subtitleTimings">Instance of the <see cref="ISubtitleTimings"/> interface.</param>
-    public SubtitleFinderController(ILibraryManager libraryManager, ISubtitleFinder subtitleFinder, ISubtitleTimings subtitleTimings)
+    /// <param name="fitChecker">Instance of the <see cref="ISubtitleFitChecker"/> interface.</param>
+    /// <param name="subtitlePreparer">Instance of the <see cref="ISubtitlePreparer"/> interface.</param>
+    public SubtitleFinderController(
+        ILibraryManager libraryManager,
+        ISubtitleFinder subtitleFinder,
+        ISubtitleTimings subtitleTimings,
+        ISubtitleFitChecker fitChecker,
+        ISubtitlePreparer subtitlePreparer)
     {
         _libraryManager = libraryManager;
         _subtitleFinder = subtitleFinder;
         _subtitleTimings = subtitleTimings;
+        _fitChecker = fitChecker;
+        _subtitlePreparer = subtitlePreparer;
     }
 
     /// <summary>
@@ -104,6 +116,32 @@ public class SubtitleFinderController : BaseJellyfinApiController
         => GetVideo(itemId) is { } video && await _subtitleTimings.SetAsync(User.GetUserId(), video, timing).ConfigureAwait(false)
             ? NoContent()
             : NotFound();
+
+    /// <summary>
+    /// Gets which subtitles match the film. Ask again while one of them is still being checked.
+    /// </summary>
+    /// <param name="itemId">The film or episode.</param>
+    /// <response code="200">Outcome returned.</response>
+    /// <response code="404">Item not found.</response>
+    /// <returns>The tracks that can be checked.</returns>
+    [HttpGet("Fits")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult<IReadOnlyList<SubtitleFitDto>> GetSubtitleFits([FromRoute, Required] Guid itemId)
+    {
+        if (GetVideo(itemId) is null)
+        {
+            return NotFound();
+        }
+
+        var fits = _fitChecker.GetFits(itemId);
+        if (fits.Any(i => i.State == SubtitleFitState.Checking))
+        {
+            _subtitlePreparer.Queue(itemId);
+        }
+
+        return Ok(fits);
+    }
 
     private Video? GetVideo(Guid itemId) => _libraryManager.GetItemById<Video>(itemId, User.GetUserId());
 }

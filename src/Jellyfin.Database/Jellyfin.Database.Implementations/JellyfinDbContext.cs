@@ -119,6 +119,11 @@ public class JellyfinDbContext(DbContextOptions<JellyfinDbContext> options, ILog
     public DbSet<SubtitleTiming> SubtitleTimings => Set<SubtitleTiming>();
 
     /// <summary>
+    /// Gets the <see cref="DbSet{TEntity}"/> containing which subtitles match their film.
+    /// </summary>
+    public DbSet<SubtitleFitEntry> SubtitleFits => Set<SubtitleFitEntry>();
+
+    /// <summary>
     /// Gets the <see cref="DbSet{TEntity}"/> containing the user data.
     /// </summary>
     public DbSet<UserData> UserData => Set<UserData>();
