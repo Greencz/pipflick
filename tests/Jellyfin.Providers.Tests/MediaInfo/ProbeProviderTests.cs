@@ -49,7 +49,9 @@ public class ProbeProviderTests
             new NamingOptions(),
             Mock.Of<ILyricManager>(),
             Mock.Of<IMediaAttachmentRepository>(),
-            Mock.Of<IMediaStreamRepository>());
+            Mock.Of<IMediaStreamRepository>(),
+            Mock.Of<IUserManager>(),
+            Mock.Of<IUserDataManager>());
     }
 
     [Fact]

@@ -43,6 +43,7 @@ namespace MediaBrowser.Providers.MediaInfo
         private readonly SubtitleResolver _subtitleResolver;
         private readonly IMediaAttachmentRepository _mediaAttachmentRepository;
         private readonly IMediaStreamRepository _mediaStreamRepository;
+        private readonly TrackNumberKeeper _trackNumberKeeper;
 
         public FFProbeVideoInfo(
             ILogger<FFProbeVideoInfo> logger,
@@ -57,7 +58,8 @@ namespace MediaBrowser.Providers.MediaInfo
             AudioResolver audioResolver,
             SubtitleResolver subtitleResolver,
             IMediaAttachmentRepository mediaAttachmentRepository,
-            IMediaStreamRepository mediaStreamRepository)
+            IMediaStreamRepository mediaStreamRepository,
+            TrackNumberKeeper trackNumberKeeper)
         {
             _logger = logger;
             _mediaSourceManager = mediaSourceManager;
@@ -72,6 +74,7 @@ namespace MediaBrowser.Providers.MediaInfo
             _subtitleResolver = subtitleResolver;
             _mediaAttachmentRepository = mediaAttachmentRepository;
             _mediaStreamRepository = mediaStreamRepository;
+            _trackNumberKeeper = trackNumberKeeper;
         }
 
         public async Task<ItemUpdateType> ProbeVideo<T>(
@@ -269,7 +272,9 @@ namespace MediaBrowser.Providers.MediaInfo
 
             video.HasSubtitles = mediaStreams.Any(i => i.Type == MediaStreamType.Subtitle);
 
+            var oldStreams = _mediaStreamRepository.GetMediaStreams(new MediaStreamQuery { ItemId = video.Id });
             _mediaStreamRepository.SaveMediaStreams(video.Id, mediaStreams, cancellationToken);
+            _trackNumberKeeper.Update(video, oldStreams, mediaStreams, cancellationToken);
 
             _mediaAttachmentRepository.SaveMediaAttachments(video.Id, mediaAttachments, cancellationToken);
 
