@@ -90,6 +90,16 @@ namespace MediaBrowser.Controller.Library
         Task<User> CreateUserAsync(string name);
 
         /// <summary>
+        /// Creates a user with the specified name, and changes it before anybody can see it.
+        /// </summary>
+        /// <param name="name">The name of the new user.</param>
+        /// <param name="configure">What to change, the user is saved once afterwards.</param>
+        /// <returns>The created user.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="name"/> is <c>null</c> or empty.</exception>
+        /// <exception cref="ArgumentException"><paramref name="name"/> already exists.</exception>
+        Task<User> CreateUserAsync(string name, Action<User> configure);
+
+        /// <summary>
         /// Deletes the specified user.
         /// </summary>
         /// <param name="userId">The id of the user to be deleted.</param>

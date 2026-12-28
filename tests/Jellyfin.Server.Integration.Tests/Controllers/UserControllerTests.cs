@@ -96,6 +96,33 @@ namespace Jellyfin.Server.Integration.Tests.Controllers
             Console.WriteLine(user.Id.ToString("N", CultureInfo.InvariantCulture));
         }
 
+        [Fact]
+        [Priority(0)]
+        public async Task New_WithoutLibrariesSentTwice_OneUserWithoutAccess()
+        {
+            var client = _factory.CreateClient();
+            client.DefaultRequestHeaders.AddAuthHeader(_accessToken!);
+
+            var createRequest = new CreateUserByName()
+            {
+                Name = "testUserNoAccess",
+                Password = "4randomPa$$word",
+                EnabledFolders = []
+            };
+
+            var responses = await Task.WhenAll(CreateUserByName(client, createRequest), CreateUserByName(client, createRequest));
+            Assert.Single(responses, response => response.StatusCode == HttpStatusCode.OK);
+            Assert.Single(responses, response => response.StatusCode == HttpStatusCode.BadRequest);
+
+            var users = await client.GetFromJsonAsync<UserDto[]>("Users", _jsonOptions, TestContext.Current.CancellationToken);
+            var user = Assert.Single(users!, u => u.Name == createRequest.Name);
+            Assert.False(user.Policy!.EnableAllFolders);
+            Assert.Empty(user.Policy.EnabledFolders);
+
+            using var deleted = await client.DeleteAsync($"Users/{user.Id}", TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        }
+
         [Theory]
         [InlineData(null)]
         [InlineData("")]

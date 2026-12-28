@@ -163,6 +163,25 @@ public sealed class UserManagerUpdateUserTests : IDisposable
         Assert.Equal(reloaded.Permissions.Count, await context.Permissions.CountAsync(TestContext.Current.CancellationToken));
     }
 
+    [Fact]
+    public async Task CreateUserAsync_WithConfigure_SavesTheUserWithThatAccess()
+    {
+        var user = await _userManager.CreateUserAsync("limited", u => u.SetPermission(PermissionKind.EnableAllFolders, false));
+
+        Assert.False(_userManager.GetUserById(user.Id)!.HasPermission(PermissionKind.EnableAllFolders));
+    }
+
+    [Fact]
+    public async Task CreateUserAsync_SameNameAtOnce_MakesOneUser()
+    {
+        var results = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Record.ExceptionAsync(
+            () => _userManager.CreateUserAsync("twice", u => u.SetPermission(PermissionKind.EnableAllFolders, false))).AsTask()));
+
+        Assert.Single(results, exception => exception is null);
+        Assert.All(results.Where(exception => exception is not null), exception => Assert.IsType<ArgumentException>(exception));
+        Assert.False(Assert.Single(_userManager.GetUsers(), user => user.Username == "twice").HasPermission(PermissionKind.EnableAllFolders));
+    }
+
     private JellyfinDbContext CreateDbContext()
     {
         return new JellyfinDbContext(

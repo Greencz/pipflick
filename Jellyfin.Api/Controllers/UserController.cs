@@ -8,6 +8,7 @@ using Jellyfin.Api.Extensions;
 using Jellyfin.Api.Helpers;
 using Jellyfin.Api.Models.UserDtos;
 using Jellyfin.Data;
+using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Extensions;
 using MediaBrowser.Common.Api;
@@ -513,23 +514,52 @@ public class UserController : BaseJellyfinApiController
     /// </summary>
     /// <param name="request">The create user by name request body.</param>
     /// <response code="200">User created.</response>
+    /// <response code="400">The name is taken or not allowed.</response>
     /// <returns>An <see cref="UserDto"/> of the new user.</returns>
     [HttpPost("New")]
     [Authorize(Policy = Policies.RequiresElevation)]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<ActionResult<UserDto>> CreateUserByName([FromBody, Required] CreateUserByName request)
     {
-        var newUser = await _userManager.CreateUserAsync(request.Name).ConfigureAwait(false);
+        // The access is a part of creating, so a save that fails halfway never leaves somebody who sees everything
+        var newUser = await _userManager.CreateUserAsync(request.Name, user => SetAccess(user, request)).ConfigureAwait(false);
 
         // no need to authenticate password for new user
         if (request.Password is not null)
         {
-            await _userManager.ChangePassword(newUser.Id, request.Password).ConfigureAwait(false);
+            try
+            {
+                await _userManager.ChangePassword(newUser.Id, request.Password).ConfigureAwait(false);
+            }
+            catch
+            {
+                // Anybody could sign in without it
+                await _userManager.DeleteUserAsync(newUser.Id).ConfigureAwait(false);
+                throw;
+            }
         }
 
         var result = _userManager.GetUserDto(newUser, HttpContext.GetNormalizedRemoteIP().ToString());
 
         return result;
+    }
+
+    private static void SetAccess(User user, CreateUserByName request)
+    {
+        if (request.EnableAllFolders is not null || request.EnabledFolders is not null)
+        {
+            var hasAll = request.EnableAllFolders ?? false;
+            user.SetPermission(PermissionKind.EnableAllFolders, hasAll);
+            user.SetPreference(PreferenceKind.EnabledFolders, hasAll ? [] : request.EnabledFolders?.ToArray() ?? []);
+        }
+
+        if (request.EnableAllChannels is not null || request.EnabledChannels is not null)
+        {
+            var hasAll = request.EnableAllChannels ?? false;
+            user.SetPermission(PermissionKind.EnableAllChannels, hasAll);
+            user.SetPreference(PreferenceKind.EnabledChannels, hasAll ? [] : request.EnabledChannels?.ToArray() ?? []);
+        }
     }
 
     /// <summary>
