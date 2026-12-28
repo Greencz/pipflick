@@ -123,5 +123,7 @@
     "TaskMoveTrickplayImages": "Migrate Trickplay Image Location",
     "TaskMoveTrickplayImagesDescription": "Moves existing trickplay files according to the library settings.",
     "CleanupUserDataTask": "User data cleanup task",
-    "CleanupUserDataTaskDescription": "Cleans all user data (Watch state, favorite status etc) from media that is no longer present for at least 90 days."
+    "CleanupUserDataTaskDescription": "Cleans all user data (Watch state, favorite status etc) from media that is no longer present for at least 90 days.",
+    "WatchTogetherLinkHeader": "Watching a link",
+    "WatchTogetherLinkNotHere": "The others are watching a link from the internet, which this app can't play. Open PipFlick in a web browser to watch with them."
 }

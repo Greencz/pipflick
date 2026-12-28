@@ -27,5 +27,17 @@ namespace MediaBrowser.Model.SyncPlay
         /// </summary>
         /// <value>The playlist identifier of the item.</value>
         public Guid PlaylistItemId { get; } = Guid.NewGuid();
+
+        /// <summary>
+        /// Gets or sets the identifier of the user who added the item.
+        /// </summary>
+        /// <value>The user identifier, if it is known.</value>
+        public Guid? AddedBy { get; set; }
+
+        /// <summary>
+        /// Gets or sets a value indicating whether the item is an address from the internet, not something from the library.
+        /// </summary>
+        /// <value><c>true</c> if the identifier belongs to an address of the group.</value>
+        public bool IsLink { get; set; }
     }
 }

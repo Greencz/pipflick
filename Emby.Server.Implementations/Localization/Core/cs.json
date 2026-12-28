@@ -123,5 +123,7 @@
     "NameExtraThemeSong": "Úvodní píseň",
     "NameExtraThemeVideo": "Úvodní video",
     "NameExtraTrailer": "Upoutávka",
-    "NameExtraUnknown": "Extra"
+    "NameExtraUnknown": "Extra",
+    "WatchTogetherLinkHeader": "Sleduje se odkaz",
+    "WatchTogetherLinkNotHere": "Ostatní sledují odkaz z internetu a ten tahle aplikace přehrát neumí. Otevři PipFlick v prohlížeči a dívej se s nimi."
 }

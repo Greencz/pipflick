@@ -38,4 +38,10 @@ public class BufferRequestDto
     /// </summary>
     /// <value>The playlist item identifier.</value>
     public Guid PlaylistItemId { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether an advertisement probably runs instead of the video.
+    /// </summary>
+    /// <value>Whether everybody has to wait, whatever the settings of the group are.</value>
+    public bool IsAd { get; set; }
 }

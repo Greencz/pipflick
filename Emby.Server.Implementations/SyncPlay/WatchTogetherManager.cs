@@ -15,6 +15,7 @@ using MediaBrowser.Controller.Notifications;
 using MediaBrowser.Controller.Session;
 using MediaBrowser.Controller.Social;
 using MediaBrowser.Controller.SyncPlay;
+using MediaBrowser.Model.Globalization;
 using MediaBrowser.Model.Notifications;
 using MediaBrowser.Model.Session;
 using MediaBrowser.Model.SyncPlay;
@@ -45,9 +46,24 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
     private const int MaxMessages = 200;
 
     /// <summary>
+    /// How many addresses a group keeps.
+    /// </summary>
+    private const int MaxLinks = 200;
+
+    /// <summary>
     /// A conversion that is this close to the picture is what the picture waits for.
     /// </summary>
     private const double SlowConversionSeconds = 10;
+
+    /// <summary>
+    /// How long an address is kept after it left the queue. It is written down shortly before it is queued.
+    /// </summary>
+    private static readonly TimeSpan _keepLinksFor = TimeSpan.FromHours(1);
+
+    /// <summary>
+    /// The longest running time that is believed.
+    /// </summary>
+    private static readonly long _longestLink = TimeSpan.FromHours(48).Ticks;
 
     private readonly Channel<WatchGroupSnapshot> _changes = Channel.CreateUnbounded<WatchGroupSnapshot>(new UnboundedChannelOptions { SingleReader = true });
     private readonly SemaphoreSlim _writeLock = new(1, 1);
@@ -59,6 +75,8 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
     private readonly ILibraryManager _libraryManager;
     private readonly IFriends _friends;
     private readonly INotifications _notifications;
+    private readonly ILocalizationManager _localization;
+    private readonly HashSet<string> _toldSessions = [];
     private readonly ILogger<WatchTogetherManager> _logger;
 
     /// <summary>
@@ -71,6 +89,7 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
     /// <param name="libraryManager">The library manager.</param>
     /// <param name="friends">Who is friends with whom.</param>
     /// <param name="notifications">What people should hear about.</param>
+    /// <param name="localization">Instance of the <see cref="ILocalizationManager"/> interface.</param>
     /// <param name="logger">The logger.</param>
     public WatchTogetherManager(
         IDbContextFactory<JellyfinDbContext> dbProvider,
@@ -80,6 +99,7 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
         ILibraryManager libraryManager,
         IFriends friends,
         INotifications notifications,
+        ILocalizationManager localization,
         ILogger<WatchTogetherManager> logger)
     {
         _dbProvider = dbProvider;
@@ -89,6 +109,7 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
         _libraryManager = libraryManager;
         _friends = friends;
         _notifications = notifications;
+        _localization = localization;
         _logger = logger;
         _syncPlayManager.WatchGroupChanged += OnWatchGroupChanged;
     }
@@ -102,6 +123,8 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
             var groups = await context.WatchGroups
                 .AsNoTracking()
                 .Include(group => group.Members)
+                .Include(group => group.Links)
+                .AsSplitQuery()
                 .Where(group => group.Members.Any(member => member.UserId.Equals(userId)))
                 .OrderByDescending(group => group.DateLastActivity)
                 .ToListAsync()
@@ -132,6 +155,8 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
 
             var mine = await context.WatchGroups
                 .Include(group => group.Members)
+                .Include(group => group.Links)
+                .AsSplitQuery()
                 .Where(group => group.Members.Any(member => member.UserId.Equals(userId)))
                 .ToListAsync()
                 .ConfigureAwait(false);
@@ -297,7 +322,78 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
     }
 
     /// <inheritdoc />
-    public async Task<bool> ReportStatusAsync(SessionInfo session, WatchStatusDto status, bool isBehind, double bufferedSeconds, long? waitsForTicks = null)
+    public async Task<IReadOnlyList<WatchLinkDto>?> GetLinksAsync(Guid userId, Guid groupId)
+    {
+        var context = await _dbProvider.CreateDbContextAsync().ConfigureAwait(false);
+        await using (context.ConfigureAwait(false))
+        {
+            if (!await IsJoinedAsync(context, userId, groupId).ConfigureAwait(false))
+            {
+                return null;
+            }
+
+            var links = await context.WatchGroupLinks
+                .AsNoTracking()
+                .Where(link => link.GroupId.Equals(groupId))
+                .OrderBy(link => link.DateAdded)
+                .ToListAsync()
+                .ConfigureAwait(false);
+            return links.Select(ToDto).ToList();
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<WatchLinkDto?> AddLinkAsync(Guid userId, Guid groupId, string url, WatchLinkKind kind, string? title, long? runTimeTicks)
+    {
+        if (!WatchLinkAddress.IsAllowed(url))
+        {
+            throw new ArgumentException("This is not an address that can be watched.", nameof(url));
+        }
+
+        var name = string.IsNullOrWhiteSpace(title) ? new Uri(url).Host : title.Trim();
+        WatchGroupLink? link = null;
+        await ChangeAsync(userId, groupId, true, (context, group, _) =>
+        {
+            var queued = group.Queue.Concat(_syncPlayManager.GetWatchGroup(groupId)?.Queue ?? []).ToHashSet();
+            var forgotten = group.Links.Where(old => !queued.Contains(old.Id) && old.DateAdded < DateTime.UtcNow - _keepLinksFor).ToList();
+            context.WatchGroupLinks.RemoveRange(forgotten);
+            if (group.Links.Count - forgotten.Count >= MaxLinks)
+            {
+                return;
+            }
+
+            link = new WatchGroupLink
+            {
+                Id = Guid.NewGuid(),
+                GroupId = groupId,
+                Url = url,
+                Kind = kind,
+                Title = name.Length > WatchGroupLink.MaxTitleLength ? name[..WatchGroupLink.MaxTitleLength] : name,
+                RunTimeTicks = IsRunTime(runTimeTicks) ? runTimeTicks : null,
+                AddedBy = userId,
+                DateAdded = DateTime.UtcNow
+            };
+            context.WatchGroupLinks.Add(link);
+        }).ConfigureAwait(false);
+
+        return link is null ? null : ToDto(link);
+    }
+
+    /// <inheritdoc />
+    public Task<bool> SetLinkRunTimeAsync(Guid userId, Guid groupId, Guid linkId, long runTimeTicks)
+        => ChangeAsync(userId, groupId, true, (_, group, _) =>
+        {
+            // The first one counts, nobody can cut an address short later
+            if (group.Links.FirstOrDefault(link => link.Id.Equals(linkId)) is { RunTimeTicks: null } link && IsRunTime(runTimeTicks))
+            {
+                link.RunTimeTicks = runTimeTicks;
+            }
+        });
+
+    private static bool IsRunTime(long? ticks) => ticks >= TimeSpan.TicksPerSecond && ticks <= _longestLink;
+
+    /// <inheritdoc />
+    public async Task<bool> ReportStatusAsync(SessionInfo session, WatchStatusDto status, bool isBehind, double bufferedSeconds, long? waitsForTicks = null, WatchDelayReason? knownReason = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(status);
@@ -311,7 +407,7 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
         status.UserId = session.UserId;
         status.DeviceName = session.DeviceName;
         var isConverted = session.PlayState?.PlayMethod is PlayMethod.Transcode or PlayMethod.DirectStream;
-        status.Reason = GetDelayReason(status.IsStalled, isBehind, bufferedSeconds, isConverted, session.TranscodingInfo, waitsForTicks ?? status.PositionTicks, session.NowPlayingItem?.RunTimeTicks);
+        status.Reason = knownReason ?? GetDelayReason(status.IsStalled, isBehind, bufferedSeconds, isConverted, session.TranscodingInfo, waitsForTicks ?? status.PositionTicks, session.NowPlayingItem?.RunTimeTicks);
         await _sessionManager.SendMessageToUserSessions(
             live.ConnectedUsers.ToList(),
             SessionMessageType.WatchTogether,
@@ -337,6 +433,7 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
             try
             {
                 await SaveAsync(snapshot).ConfigureAwait(false);
+                await TellLeftOutAsync(snapshot).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -437,6 +534,7 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
             if (!snapshot.IsIdle && snapshot.Queue.Count > 0)
             {
                 group.Queue = snapshot.Queue.ToList();
+                group.QueueAddedBy = snapshot.QueueAddedBy.ToList();
                 group.PlayingIndex = Math.Max(snapshot.PlayingIndex, 0);
                 group.PositionTicks = snapshot.PositionTicks;
                 group.IsPlaying = snapshot.IsPlaying;
@@ -477,6 +575,8 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
         {
             var group = await context.WatchGroups
                 .Include(i => i.Members)
+                .Include(i => i.Links)
+                .AsSplitQuery()
                 .FirstOrDefaultAsync(i => i.Id.Equals(groupId))
                 .ConfigureAwait(false);
             var me = group?.Members.FirstOrDefault(member => member.UserId.Equals(userId));
@@ -540,7 +640,48 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
             group.Queue.ToList(),
             group.PlayingIndex,
             group.PositionTicks,
-            group.IsPlaying);
+            group.IsPlaying)
+        {
+            QueueAddedBy = group.QueueAddedBy.ToList(),
+            Links = group.Links
+                .Select(link => new WatchGroupSetupLink(link.Id, link.RunTimeTicks, link.Kind == WatchLinkKind.YouTube, link.AddedBy))
+                .ToList()
+        };
+
+    private static WatchLinkDto ToDto(WatchGroupLink link)
+        => new(link.Id, link.Url, link.Kind, link.Title, link.RunTimeTicks, link.AddedBy);
+
+    /// <summary>
+    /// Another app only shows an empty group while the others watch an address, so it is told why, once.
+    /// </summary>
+    /// <param name="snapshot">What the group is doing.</param>
+    /// <returns>A task.</returns>
+    internal async Task TellLeftOutAsync(WatchGroupSnapshot snapshot)
+    {
+        if (snapshot.LeftOutSessions.Count == 0)
+        {
+            if (!snapshot.IsRoutine)
+            {
+                _toldSessions.Clear();
+            }
+
+            return;
+        }
+
+        foreach (var sessionId in snapshot.LeftOutSessions.Where(_toldSessions.Add))
+        {
+            await _sessionManager.SendMessageCommand(
+                null,
+                sessionId,
+                new MessageCommand
+                {
+                    Header = _localization.GetLocalizedString("WatchTogetherLinkHeader"),
+                    Text = _localization.GetLocalizedString("WatchTogetherLinkNotHere"),
+                    TimeoutMs = 10000
+                },
+                CancellationToken.None).ConfigureAwait(false);
+        }
+    }
 
     private WatchGroupDto ToDto(WatchGroup group, Guid userId)
     {
@@ -569,8 +710,30 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
         var isLive = live is { IsIdle: false, ConnectedUsers.Count: > 0 };
         IReadOnlyList<Guid> queue = isLive ? live!.Queue : group.Queue.ToList();
         var index = isLive ? live!.PlayingIndex : group.PlayingIndex;
-        if (index < 0 || index >= queue.Count
-            || _libraryManager.GetItemById(queue[index]) is not { } item
+        if (index < 0 || index >= queue.Count)
+        {
+            return dto;
+        }
+
+        if (group.Links.FirstOrDefault(link => link.Id.Equals(queue[index])) is { } address)
+        {
+            var place = isLive ? live!.PositionTicks : group.PositionTicks;
+            if (!isLive && address.RunTimeTicks is { } running && place > running * FinishedShare)
+            {
+                return dto;
+            }
+
+            dto.ItemId = address.Id;
+            dto.ItemName = address.Title;
+            dto.IsLink = true;
+            dto.PositionTicks = place;
+            dto.RunTimeTicks = address.RunTimeTicks ?? 0;
+            dto.IsLive = isLive;
+            dto.IsPaused = isLive && !live!.IsPlaying;
+            return dto;
+        }
+
+        if (_libraryManager.GetItemById(queue[index]) is not { } item
             || _userManager.GetUserById(userId) is not { } user
             || !item.IsVisibleStandalone(user))
         {

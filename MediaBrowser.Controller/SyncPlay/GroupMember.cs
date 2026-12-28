@@ -56,5 +56,35 @@ namespace MediaBrowser.Controller.SyncPlay
         /// </summary>
         /// <value><c>true</c> to ignore member on group wait; <c>false</c> if they're following group playback.</value>
         public bool IgnoreGroupWait { get; set; }
+
+        /// <summary>
+        /// Gets or sets a value indicating whether the app of this member can play addresses from the internet.
+        /// </summary>
+        /// <value><c>true</c> for our own web client; <c>false</c> for other apps.</value>
+        public bool CanPlayLinks { get; set; }
+
+        /// <summary>
+        /// Gets or sets a value indicating whether this member currently sees an empty queue, because its app can't play the address.
+        /// </summary>
+        /// <value><c>true</c> if the member is left out until the next library item.</value>
+        public bool IsLeftOut { get; set; }
+
+        /// <summary>
+        /// Gets or sets a value indicating whether an advertisement probably runs at this member.
+        /// </summary>
+        /// <value><c>true</c> if the group has to wait, whatever its settings are.</value>
+        public bool IsInAd { get; set; }
+
+        /// <summary>
+        /// Gets or sets a value indicating whether this member has not started yet, and an advertisement may come first.
+        /// </summary>
+        /// <value><c>true</c> if the group waits for the first sign of life.</value>
+        public bool IsStarting { get; set; }
+
+        /// <summary>
+        /// Gets or sets a value indicating whether the group went on without this member.
+        /// </summary>
+        /// <value><c>true</c> until the member is ready again.</value>
+        public bool IsLeftBehind { get; set; }
     }
 }

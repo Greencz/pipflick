@@ -424,7 +424,7 @@ namespace Emby.Server.Implementations.SyncPlay
                     UpdateGroupWaitTimer();
                 }
 
-                JoinGroup(session, new JoinGroupRequest(setup.GroupId), cancellationToken);
+                JoinGroup(session, new JoinGroupRequest(setup.GroupId) { CanPlayLinks = true }, cancellationToken);
 
                 if (group.IsGroupEmpty())
                 {

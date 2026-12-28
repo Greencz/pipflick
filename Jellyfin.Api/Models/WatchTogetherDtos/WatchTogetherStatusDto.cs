@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel.DataAnnotations;
+using MediaBrowser.Model.SyncPlay;
 
 namespace Jellyfin.Api.Models.WatchTogetherDtos;
 
@@ -51,4 +52,10 @@ public class WatchTogetherStatusDto
     /// it stays where it was until the new part arrives.
     /// </summary>
     public long? WaitsForTicks { get; set; }
+
+    /// <summary>
+    /// Gets or sets what holds the device up, when the player itself knows it.
+    /// </summary>
+    [EnumDataType(typeof(WatchDelayReason))]
+    public WatchDelayReason? Reason { get; set; }
 }

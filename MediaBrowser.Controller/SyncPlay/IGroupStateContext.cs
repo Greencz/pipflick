@@ -229,5 +229,19 @@ namespace MediaBrowser.Controller.SyncPlay
         /// <param name="reason">The reason for the update.</param>
         /// <returns>The play queue update.</returns>
         PlayQueueUpdate GetPlayQueueUpdate(PlayQueueUpdateReason reason);
+
+        /// <summary>
+        /// Tells whether the group waits for a session because of an advertisement, whatever its settings are.
+        /// </summary>
+        /// <param name="session">The session.</param>
+        /// <returns><c>true</c> unless the group already went on without the session.</returns>
+        bool WaitsForAd(SessionInfo session);
+
+        /// <summary>
+        /// Tells whether the app of a session can play what the group watches now.
+        /// </summary>
+        /// <param name="session">The session.</param>
+        /// <returns><c>true</c> if it can.</returns>
+        bool CanFollow(SessionInfo session);
     }
 }

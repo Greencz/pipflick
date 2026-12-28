@@ -22,4 +22,15 @@ public record WatchGroupSnapshot(
     long PositionTicks,
     bool IsPlaying,
     bool IsIdle,
-    bool IsRoutine);
+    bool IsRoutine)
+{
+    /// <summary>
+    /// Gets who added each item of the queue, in the same order.
+    /// </summary>
+    public IReadOnlyList<Guid> QueueAddedBy { get; init; } = [];
+
+    /// <summary>
+    /// Gets the ids of the sessions whose app can't play what the group watches now.
+    /// </summary>
+    public IReadOnlyList<string> LeftOutSessions { get; init; } = [];
+}

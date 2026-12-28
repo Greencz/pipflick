@@ -16,6 +16,7 @@ using MediaBrowser.Controller.SyncPlay;
 using MediaBrowser.Controller.SyncPlay.PlaybackRequests;
 using MediaBrowser.Controller.SyncPlay.Requests;
 using MediaBrowser.Model.Dto;
+using MediaBrowser.Model.Globalization;
 using MediaBrowser.Model.Session;
 using MediaBrowser.Model.SyncPlay;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -37,6 +38,7 @@ public sealed class WatchTogetherManagerTests : SqliteDbTestFixture
     private readonly Mock<ILibraryManager> _library = new();
     private readonly Mock<IFriends> _friends = new();
     private readonly Mock<INotifications> _notifications = new();
+    private readonly Mock<ILocalizationManager> _localization = new();
 
     private SyncPlayManager _live;
     private WatchTogetherManager _manager;
@@ -331,7 +333,7 @@ public sealed class WatchTogetherManagerTests : SqliteDbTestFixture
             .Callback((string _, GroupUpdate<PlayQueueUpdate> update, CancellationToken _) => _playlistItemId = update.Data.Playlist.Count > 0 ? update.Data.Playlist[0].PlaylistItemId : Guid.Empty)
             .Returns(Task.CompletedTask);
         var live = new SyncPlayManager(NullLoggerFactory.Instance, _users.Object, _sessions.Object, _library.Object);
-        var manager = new WatchTogetherManager(CreateDbContextFactory(), live, _sessions.Object, _users.Object, _library.Object, _friends.Object, _notifications.Object, NullLogger<WatchTogetherManager>.Instance);
+        var manager = new WatchTogetherManager(CreateDbContextFactory(), live, _sessions.Object, _users.Object, _library.Object, _friends.Object, _notifications.Object, _localization.Object, NullLogger<WatchTogetherManager>.Instance);
         return (live, manager);
     }
 

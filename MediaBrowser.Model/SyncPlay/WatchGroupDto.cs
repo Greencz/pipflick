@@ -68,4 +68,9 @@ public class WatchGroupDto
     /// Gets or sets a value indicating whether the group is paused.
     /// </summary>
     public bool IsPaused { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the item is an address from the internet, not something from the library.
+    /// </summary>
+    public bool IsLink { get; set; }
 }

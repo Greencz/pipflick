@@ -304,7 +304,10 @@ public class SyncPlayController : BaseJellyfinApiController
             requestData.When,
             requestData.PositionTicks,
             requestData.IsPlaying,
-            requestData.PlaylistItemId);
+            requestData.PlaylistItemId)
+        {
+            IsAd = requestData.IsAd
+        };
         _syncPlayManager.HandleRequest(currentSession, syncPlayRequest, CancellationToken.None);
         return NoContent();
     }

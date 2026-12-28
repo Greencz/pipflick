@@ -23,6 +23,12 @@ namespace MediaBrowser.Controller.SyncPlay.Requests
         /// <value>The identifier of the group to join.</value>
         public Guid GroupId { get; }
 
+        /// <summary>
+        /// Gets a value indicating whether the app can play addresses from the internet.
+        /// </summary>
+        /// <value><c>true</c> for our own web client.</value>
+        public bool CanPlayLinks { get; init; }
+
         /// <inheritdoc />
         public RequestType Type { get; } = RequestType.JoinGroup;
     }

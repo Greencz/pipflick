@@ -23,5 +23,20 @@ public enum WatchDelayReason
     /// <summary>
     /// The film is there, but the device can't show it in time.
     /// </summary>
-    Device = 3
+    Device = 3,
+
+    /// <summary>
+    /// The video should run but does not, most likely because of an advertisement.
+    /// </summary>
+    Ad = 4,
+
+    /// <summary>
+    /// The video can't be played there.
+    /// </summary>
+    Error = 5,
+
+    /// <summary>
+    /// The browser wants a tap before it plays anything.
+    /// </summary>
+    Blocked = 6
 }

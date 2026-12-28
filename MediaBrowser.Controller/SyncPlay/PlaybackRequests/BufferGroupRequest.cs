@@ -51,6 +51,12 @@ namespace MediaBrowser.Controller.SyncPlay.PlaybackRequests
         /// <value>The playlist item identifier.</value>
         public Guid PlaylistItemId { get; }
 
+        /// <summary>
+        /// Gets a value indicating whether an advertisement probably runs instead of the video.
+        /// </summary>
+        /// <value><c>true</c> if everybody has to wait; <c>false</c> for a slow connection.</value>
+        public bool IsAd { get; init; }
+
         /// <inheritdoc />
         public override PlaybackRequestType Action { get; } = PlaybackRequestType.Buffer;
 

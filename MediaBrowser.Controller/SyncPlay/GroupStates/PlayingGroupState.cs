@@ -37,7 +37,7 @@ namespace MediaBrowser.Controller.SyncPlay.GroupStates
         /// <inheritdoc />
         public override void SessionJoined(IGroupStateContext context, GroupStateType prevState, SessionInfo session, CancellationToken cancellationToken)
         {
-            if (!context.WaitsForEveryone)
+            if (!context.WaitsForEveryone || !context.CanFollow(session))
             {
                 // The others keep watching. This session gets the position once it is ready.
                 var playQueueUpdate = context.GetPlayQueueUpdate(PlayQueueUpdateReason.NewPlaylist);
@@ -124,7 +124,7 @@ namespace MediaBrowser.Controller.SyncPlay.GroupStates
         /// <inheritdoc />
         public override void HandleRequest(BufferGroupRequest request, IGroupStateContext context, GroupStateType prevState, SessionInfo session, CancellationToken cancellationToken)
         {
-            if (IgnoreBuffering || !context.WaitsForEveryone)
+            if ((IgnoreBuffering || !context.WaitsForEveryone) && !context.WaitsForAd(session))
             {
                 return;
             }

@@ -192,8 +192,63 @@ public class WatchTogetherController : BaseJellyfinApiController
             IsPlaying = request.IsPlaying,
             IsStalled = request.IsStalled
         };
-        return Answer(await _watchTogetherManager.ReportStatusAsync(session, status, request.IsBehind, request.BufferedSeconds, request.WaitsForTicks).ConfigureAwait(false));
+        return Answer(await _watchTogetherManager.ReportStatusAsync(session, status, request.IsBehind, request.BufferedSeconds, request.WaitsForTicks, request.Reason).ConfigureAwait(false));
     }
+
+    /// <summary>
+    /// Gets the addresses a group can play.
+    /// </summary>
+    /// <param name="groupId">The id of the group.</param>
+    /// <response code="200">Addresses returned.</response>
+    /// <response code="404">The user is not in this group.</response>
+    /// <returns>The addresses.</returns>
+    [HttpGet("Groups/{groupId}/Links")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<IEnumerable<WatchLinkDto>>> GetWatchLinks([FromRoute, Required] Guid groupId)
+        => await _watchTogetherManager.GetLinksAsync(User.GetUserId(), groupId).ConfigureAwait(false) is { } links
+            ? Ok(links.AsEnumerable())
+            : NotFound();
+
+    /// <summary>
+    /// Writes down an address, so that its id can go into the queue of the group. The server never opens it.
+    /// </summary>
+    /// <param name="groupId">The id of the group.</param>
+    /// <param name="request">The address.</param>
+    /// <response code="200">Address added.</response>
+    /// <response code="400">This is not a web address.</response>
+    /// <response code="404">The user is not in this group, or it has too many addresses.</response>
+    /// <returns>The address with its id.</returns>
+    [HttpPost("Groups/{groupId}/Links")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<WatchLinkDto>> AddWatchLink([FromRoute, Required] Guid groupId, [FromBody, Required] WatchTogetherLinkDto request)
+    {
+        if (!WatchLinkAddress.IsAllowed(request.Url))
+        {
+            return BadRequest();
+        }
+
+        return await _watchTogetherManager.AddLinkAsync(User.GetUserId(), groupId, request.Url, request.Kind, request.Title, request.RunTimeTicks).ConfigureAwait(false) is { } link
+            ? link
+            : NotFound();
+    }
+
+    /// <summary>
+    /// Fills in how long an address is, if nobody did yet.
+    /// </summary>
+    /// <param name="groupId">The id of the group.</param>
+    /// <param name="linkId">The id of the address.</param>
+    /// <param name="request">The running time.</param>
+    /// <response code="204">Noted.</response>
+    /// <response code="404">The user is not in this group.</response>
+    /// <returns>Nothing.</returns>
+    [HttpPost("Groups/{groupId}/Links/{linkId}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult> SetWatchLinkRunTime([FromRoute, Required] Guid groupId, [FromRoute, Required] Guid linkId, [FromBody, Required] WatchTogetherRunTimeDto request)
+        => Answer(await _watchTogetherManager.SetLinkRunTimeAsync(User.GetUserId(), groupId, linkId, request.RunTimeTicks).ConfigureAwait(false));
 
     private ActionResult Answer(bool found) => found ? NoContent() : NotFound();
 }

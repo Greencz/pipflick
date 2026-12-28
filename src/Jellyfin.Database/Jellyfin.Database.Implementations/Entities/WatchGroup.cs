@@ -34,6 +34,11 @@ public class WatchGroup
     public required IList<Guid> Queue { get; set; }
 
     /// <summary>
+    /// Gets or sets who added each item of the queue, in the same order. Empty when nobody knows.
+    /// </summary>
+    public IList<Guid> QueueAddedBy { get; set; } = [];
+
+    /// <summary>
     /// Gets or sets the position of the current item in the queue.
     /// </summary>
     public int PlayingIndex { get; set; }
@@ -62,4 +67,9 @@ public class WatchGroup
     /// Gets the members and the people who were invited.
     /// </summary>
     public ICollection<WatchGroupMember> Members { get; } = [];
+
+    /// <summary>
+    /// Gets the addresses the group can play.
+    /// </summary>
+    public ICollection<WatchGroupLink> Links { get; } = [];
 }

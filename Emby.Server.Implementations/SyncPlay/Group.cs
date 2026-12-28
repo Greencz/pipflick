@@ -33,6 +33,11 @@ namespace Emby.Server.Implementations.SyncPlay
         internal const long DefaultGroupWaitTimeout = 30000;
 
         /// <summary>
+        /// The default value of <see cref="AdWaitTimeout"/>, in milliseconds. Two long advertisements in a row fit in.
+        /// </summary>
+        internal const long DefaultAdWaitTimeout = 180000;
+
+        /// <summary>
         /// The logger.
         /// </summary>
         private readonly ILogger<Group> _logger;
@@ -71,6 +76,21 @@ namespace Emby.Server.Implementations.SyncPlay
         /// The internal group state.
         /// </summary>
         private IGroupState _state;
+
+        /// <summary>
+        /// The addresses from the internet this group can play, by the id that stands in the queue.
+        /// </summary>
+        private Dictionary<Guid, WatchGroupSetupLink> _links = [];
+
+        /// <summary>
+        /// When the group started to wait, on the clock of <see cref="Environment.TickCount64"/>.
+        /// </summary>
+        private long? _waitingSince;
+
+        /// <summary>
+        /// The user whose request is being handled.
+        /// </summary>
+        private Guid? _actingUserId;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="Group" /> class.
@@ -129,6 +149,12 @@ namespace Emby.Server.Implementations.SyncPlay
         /// </summary>
         /// <value>The group-wait timeout.</value>
         internal long GroupWaitTimeout { get; init; } = DefaultGroupWaitTimeout;
+
+        /// <summary>
+        /// Gets the time to wait for somebody who has to watch an advertisement, in milliseconds.
+        /// </summary>
+        /// <value>The time after which the group goes on by itself.</value>
+        internal long AdWaitTimeout { get; init; } = DefaultAdWaitTimeout;
 
         /// <summary>
         /// Gets the <see cref="Environment.TickCount64"/> value at which the group gives up waiting
@@ -190,7 +216,8 @@ namespace Emby.Server.Implementations.SyncPlay
         /// Adds the session to the group.
         /// </summary>
         /// <param name="session">The session.</param>
-        private void AddSession(SessionInfo session)
+        /// <param name="canPlayLinks">Whether the app can play addresses from the internet.</param>
+        private void AddSession(SessionInfo session, bool canPlayLinks = false)
         {
             _participants.TryAdd(
                 session.Id,
@@ -199,6 +226,7 @@ namespace Emby.Server.Implementations.SyncPlay
                     Ping = DefaultPing,
                     IsBuffering = false
                 });
+            _participants[session.Id].CanPlayLinks |= canPlayLinks;
 
             _participantSessions[session.Id] = session;
         }
@@ -257,6 +285,12 @@ namespace Emby.Server.Implementations.SyncPlay
 
             foreach (var itemId in queue)
             {
+                // Only the members of a group have its addresses
+                if (_links.ContainsKey(itemId))
+                {
+                    continue;
+                }
+
                 var item = _libraryManager.GetItemById(itemId);
 
                 if (item is null || !item.IsVisibleStandalone(user))
@@ -310,7 +344,58 @@ namespace Emby.Server.Implementations.SyncPlay
             GroupName = setup.Name;
             Members = setup.Members;
             WaitsForEveryone = setup.WaitsForEveryone;
+            _links = setup.Links.ToDictionary(link => link.Id);
+            if (IsPlayingLink())
+            {
+                UpdateRunTime();
+            }
         }
+
+        /// <summary>
+        /// Checks if the current item is an address from the internet.
+        /// </summary>
+        private bool IsPlayingLink() => _links.ContainsKey(PlayQueue.GetPlayingItemId());
+
+        /// <summary>
+        /// Looks up how long the current item is. The length of an address is 0 until a browser reports it.
+        /// </summary>
+        private void UpdateRunTime()
+        {
+            var itemId = PlayQueue.GetPlayingItemId();
+            if (_links.TryGetValue(itemId, out var link))
+            {
+                RunTimeTicks = link.RunTimeTicks ?? 0;
+                return;
+            }
+
+            RunTimeTicks = itemId.IsEmpty() ? 0 : _libraryManager.GetItemById(itemId)?.RunTimeTicks ?? 0;
+        }
+
+        /// <summary>
+        /// Writes down who added the new items of the queue.
+        /// </summary>
+        private void SignQueue()
+        {
+            foreach (var item in PlayQueue.GetPlaylist())
+            {
+                item.IsLink = _links.TryGetValue(item.ItemId, out var link);
+                item.AddedBy ??= link?.AddedBy ?? _actingUserId;
+            }
+        }
+
+        /// <summary>
+        /// Checks if the app of a member can play what the group watches now.
+        /// </summary>
+        private bool CanFollow(GroupMember member) => member.CanPlayLinks || !IsPlayingLink();
+
+        /// <summary>
+        /// Checks if the group has to wait for a member.
+        /// </summary>
+        private bool IsWaitingFor(GroupMember member)
+            => member.IsBuffering
+                && !member.IgnoreGroupWait
+                && CanFollow(member)
+                && (WaitsForEveryone || member.IsInAd || member.IsStarting);
 
         /// <summary>
         /// Puts a lasting group back where it was.
@@ -320,10 +405,19 @@ namespace Emby.Server.Implementations.SyncPlay
         {
             Configure(setup);
             if (setup.Queue.Count == 0
-                || setup.Queue.Any(id => _libraryManager.GetItemById(id) is null)
+                || setup.Queue.Any(id => !_links.ContainsKey(id) && _libraryManager.GetItemById(id) is null)
                 || !SetPlayQueue(setup.Queue, setup.PlayingIndex, setup.PositionTicks))
             {
                 return;
+            }
+
+            if (setup.QueueAddedBy.Count == setup.Queue.Count)
+            {
+                var playlist = PlayQueue.GetPlaylist();
+                for (var i = 0; i < playlist.Count; i++)
+                {
+                    playlist[i].AddedBy = setup.QueueAddedBy[i].IsEmpty() ? null : setup.QueueAddedBy[i];
+                }
             }
 
             SetState(new WaitingGroupState(_loggerFactory) { ResumePlaying = setup.IsPlaying });
@@ -357,7 +451,11 @@ namespace Emby.Server.Implementations.SyncPlay
                 SanitizePositionTicks(position),
                 _state is PlayingGroupState || _state is WaitingGroupState { ResumePlaying: true },
                 _state.Type == GroupStateType.Idle,
-                isRoutine);
+                isRoutine)
+            {
+                QueueAddedBy = PlayQueue.GetPlaylist().Select(item => item.AddedBy ?? Guid.Empty).ToList(),
+                LeftOutSessions = _participants.Values.Where(member => !CanFollow(member)).Select(member => member.SessionId).ToList()
+            };
         }
 
         /// <summary>
@@ -408,7 +506,7 @@ namespace Emby.Server.Implementations.SyncPlay
         /// <param name="cancellationToken">The cancellation token.</param>
         public void SessionJoin(SessionInfo session, JoinGroupRequest request, CancellationToken cancellationToken)
         {
-            AddSession(session);
+            AddSession(session, request.CanPlayLinks);
 
             var updateSession = new SyncPlayGroupJoinedUpdate(GroupId, GetInfo());
             SendGroupUpdate(session, SyncPlayBroadcastType.CurrentSession, updateSession, cancellationToken);
@@ -464,6 +562,8 @@ namespace Emby.Server.Implementations.SyncPlay
             //      Once all clients report to be ready the group's state can change to Playing or Paused.
             // - Playing: clients have some media loaded and playback is unpaused.
             // - Paused: clients have some media loaded but playback is currently paused.
+            _actingUserId = session.UserId;
+            NoticeAd(session, request);
             request.Apply(this, _state, session, cancellationToken);
         }
 
@@ -500,6 +600,39 @@ namespace Emby.Server.Implementations.SyncPlay
         }
 
         /// <inheritdoc />
+        public bool WaitsForAd(SessionInfo session)
+            => _participants.TryGetValue(session.Id, out var member) && member.IsInAd && !member.IsLeftBehind && CanFollow(member);
+
+        /// <inheritdoc />
+        public bool CanFollow(SessionInfo session)
+            => !_participants.TryGetValue(session.Id, out var member) || CanFollow(member);
+
+        /// <summary>
+        /// Remembers whose advertisement is running.
+        /// </summary>
+        private void NoticeAd(SessionInfo session, IGroupPlaybackRequest request)
+        {
+            if (!_participants.TryGetValue(session.Id, out var member))
+            {
+                return;
+            }
+
+            if (request is BufferGroupRequest bufferRequest)
+            {
+                member.IsInAd = bufferRequest.IsAd;
+                UpdateGroupWaitDeadline(false);
+            }
+            else if (request is ReadyGroupRequest)
+            {
+                var wasInAd = member.IsInAd;
+                member.IsInAd = false;
+                member.IsLeftBehind = false;
+                // The others get the usual time again, not what the advertisement left over
+                UpdateGroupWaitDeadline(wasInAd);
+            }
+        }
+
+        /// <inheritdoc />
         public void SetState(IGroupState state)
         {
             _logger.LogInformation("Group {GroupId} switching from {FromStateType} to {ToStateType}.", GroupId.ToString(), _state.Type, state.Type);
@@ -508,6 +641,7 @@ namespace Emby.Server.Implementations.SyncPlay
             if (state.Type != GroupStateType.Waiting)
             {
                 GroupWaitDeadline = null;
+                _waitingSince = null;
             }
         }
 
@@ -518,11 +652,55 @@ namespace Emby.Server.Implementations.SyncPlay
             {
                 foreach (var sessionId in FilterSessions(from.Id, type))
                 {
+                    if (message is SyncPlayPlayQueueUpdate queueUpdate
+                        && _participants.TryGetValue(sessionId, out var member)
+                        && !member.CanPlayLinks
+                        && (_links.Count > 0 || member.IsLeftOut))
+                    {
+                        yield return SendQueueWithoutLinks(member, queueUpdate, cancellationToken);
+                        continue;
+                    }
+
                     yield return _sessionManager.SendSyncPlayGroupUpdate(sessionId, message, cancellationToken);
                 }
             }
 
             return Task.WhenAll(GetTasks());
+        }
+
+        /// <summary>
+        /// Other apps look every item up in the library and get lost at an address, so they only hear about the library.
+        /// </summary>
+        private async Task SendQueueWithoutLinks(GroupMember member, SyncPlayPlayQueueUpdate message, CancellationToken cancellationToken)
+        {
+            var update = message.Data;
+            var wasLeftOut = member.IsLeftOut;
+            member.IsLeftOut = !CanFollow(member);
+
+            var playlist = member.IsLeftOut ? [] : update.Playlist.Where(item => !_links.ContainsKey(item.ItemId)).ToList();
+            var playingId = PlayQueue.GetPlayingItemPlaylistId();
+            var reason = wasLeftOut || member.IsLeftOut ? PlayQueueUpdateReason.NewPlaylist : update.Reason;
+            var stop = member.IsLeftOut && !wasLeftOut ? NewSyncPlayCommand(SendCommandType.Stop) : null;
+
+            await _sessionManager.SendSyncPlayGroupUpdate(
+                member.SessionId,
+                new SyncPlayPlayQueueUpdate(
+                    GroupId,
+                    new PlayQueueUpdate(
+                        reason,
+                        update.LastUpdate,
+                        playlist,
+                        playlist.FindIndex(item => item.PlaylistItemId.Equals(playingId)),
+                        update.StartPositionTicks,
+                        update.IsPlaying,
+                        update.ShuffleMode,
+                        update.RepeatMode)),
+                cancellationToken).ConfigureAwait(false);
+
+            if (stop is not null)
+            {
+                await _sessionManager.SendSyncPlayCommand(member.SessionId, stop, cancellationToken).ConfigureAwait(false);
+            }
         }
 
         /// <inheritdoc />
@@ -532,6 +710,13 @@ namespace Emby.Server.Implementations.SyncPlay
             {
                 foreach (var sessionId in FilterSessions(from.Id, type))
                 {
+                    if (message.Command != SendCommandType.Stop
+                        && _participants.TryGetValue(sessionId, out var member)
+                        && !CanFollow(member))
+                    {
+                        continue;
+                    }
+
                     yield return _sessionManager.SendSyncPlayCommand(sessionId, message, cancellationToken);
                 }
             }
@@ -555,6 +740,12 @@ namespace Emby.Server.Implementations.SyncPlay
         public long SanitizePositionTicks(long? positionTicks)
         {
             var ticks = positionTicks ?? 0;
+            // Nobody knows yet how long this address is, and 0 would send everybody back to the start
+            if (RunTimeTicks <= 0 && IsPlayingLink())
+            {
+                return Math.Max(ticks, 0);
+            }
+
             return Math.Clamp(ticks, 0, RunTimeTicks);
         }
 
@@ -587,6 +778,7 @@ namespace Emby.Server.Implementations.SyncPlay
             if (_participants.TryGetValue(session.Id, out GroupMember value))
             {
                 value.IsBuffering = isBuffering;
+                value.IsStarting &= isBuffering;
             }
 
             UpdateGroupWaitDeadline(false);
@@ -595,9 +787,13 @@ namespace Emby.Server.Implementations.SyncPlay
         /// <inheritdoc />
         public void SetAllBuffering(bool isBuffering)
         {
+            var hasAds = _links.TryGetValue(PlayQueue.GetPlayingItemId(), out var link) && link.HasAds;
             foreach (var session in _participants.Values)
             {
+                session.IsLeftBehind = !isBuffering && (session.IsLeftBehind || session.IsBuffering);
                 session.IsBuffering = isBuffering;
+                session.IsStarting = isBuffering && hasAds;
+                session.IsInAd &= !isBuffering;
             }
 
             // Resetting the status of every session starts a new waiting period.
@@ -605,23 +801,7 @@ namespace Emby.Server.Implementations.SyncPlay
         }
 
         /// <inheritdoc />
-        public bool IsBuffering()
-        {
-            if (!WaitsForEveryone)
-            {
-                return false;
-            }
-
-            foreach (var session in _participants.Values)
-            {
-                if (session.IsBuffering && !session.IgnoreGroupWait)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
+        public bool IsBuffering() => _participants.Values.Any(IsWaitingFor);
 
         /// <inheritdoc />
         public bool SetPlayQueue(IReadOnlyList<Guid> playQueue, int playingItemPosition, long startPositionTicks)
@@ -641,8 +821,8 @@ namespace Emby.Server.Implementations.SyncPlay
             PlayQueue.Reset();
             PlayQueue.SetPlaylist(playQueue);
             PlayQueue.SetPlayingItemByIndex(playingItemPosition);
-            var item = _libraryManager.GetItemById(PlayQueue.GetPlayingItemId());
-            RunTimeTicks = item.RunTimeTicks ?? 0;
+            SignQueue();
+            UpdateRunTime();
             PositionTicks = startPositionTicks;
             LastActivity = DateTime.UtcNow;
 
@@ -654,16 +834,7 @@ namespace Emby.Server.Implementations.SyncPlay
         {
             var itemFound = PlayQueue.SetPlayingItemByPlaylistId(playlistItemId);
 
-            if (itemFound)
-            {
-                var item = _libraryManager.GetItemById(PlayQueue.GetPlayingItemId());
-                RunTimeTicks = item.RunTimeTicks ?? 0;
-            }
-            else
-            {
-                RunTimeTicks = 0;
-            }
-
+            UpdateRunTime();
             RestartCurrentItem();
 
             return itemFound;
@@ -685,17 +856,7 @@ namespace Emby.Server.Implementations.SyncPlay
             var playingItemRemoved = PlayQueue.RemoveFromPlaylist(playlistItemIds);
             if (playingItemRemoved)
             {
-                var itemId = PlayQueue.GetPlayingItemId();
-                if (!itemId.IsEmpty())
-                {
-                    var item = _libraryManager.GetItemById(itemId);
-                    RunTimeTicks = item.RunTimeTicks ?? 0;
-                }
-                else
-                {
-                    RunTimeTicks = 0;
-                }
-
+                UpdateRunTime();
                 RestartCurrentItem();
             }
 
@@ -732,6 +893,8 @@ namespace Emby.Server.Implementations.SyncPlay
                 PlayQueue.Queue(newItems);
             }
 
+            SignQueue();
+
             return true;
         }
 
@@ -748,8 +911,7 @@ namespace Emby.Server.Implementations.SyncPlay
             var update = PlayQueue.Next();
             if (update)
             {
-                var item = _libraryManager.GetItemById(PlayQueue.GetPlayingItemId());
-                RunTimeTicks = item.RunTimeTicks ?? 0;
+                UpdateRunTime();
                 RestartCurrentItem();
                 return true;
             }
@@ -763,8 +925,7 @@ namespace Emby.Server.Implementations.SyncPlay
             var update = PlayQueue.Previous();
             if (update)
             {
-                var item = _libraryManager.GetItemById(PlayQueue.GetPlayingItemId());
-                RunTimeTicks = item.RunTimeTicks ?? 0;
+                UpdateRunTime();
                 RestartCurrentItem();
                 return true;
             }
@@ -836,9 +997,7 @@ namespace Emby.Server.Implementations.SyncPlay
 
             var blockingSessions = _participantSessions
                 .Values
-                .Where(participant => _participants.TryGetValue(participant.Id, out var member)
-                    && member.IsBuffering
-                    && !member.IgnoreGroupWait)
+                .Where(participant => _participants.TryGetValue(participant.Id, out var member) && IsWaitingFor(member))
                 .ToList();
 
             if (blockingSessions.Count == 0)
@@ -853,7 +1012,7 @@ namespace Emby.Server.Implementations.SyncPlay
             _logger.LogWarning(
                 "Group {GroupId} waited {Waited} ms for session(s) {SessionIds} to report ready, giving up.",
                 GroupId.ToString(),
-                GroupWaitTimeout + Environment.TickCount64 - deadline.Value,
+                Environment.TickCount64 - (_waitingSince ?? deadline.Value),
                 string.Join(", ", blockingSessions.Select(participant => participant.Id)));
 
             if (waitingState.ResumePlaying)
@@ -883,15 +1042,19 @@ namespace Emby.Server.Implementations.SyncPlay
             if (_state.Type != GroupStateType.Waiting || !IsBuffering())
             {
                 GroupWaitDeadline = null;
+                _waitingSince = null;
                 return;
             }
 
             // A running deadline covers the waiting period as a whole, so the sessions that keep
             // reporting buffering while they load must not push it back.
-            if (GroupWaitDeadline is null || startNewWaitingPeriod)
+            if (_waitingSince is null || startNewWaitingPeriod)
             {
-                GroupWaitDeadline = Environment.TickCount64 + GroupWaitTimeout;
+                _waitingSince = Environment.TickCount64;
             }
+
+            var hasAd = _participants.Values.Any(member => member.IsInAd && IsWaitingFor(member));
+            GroupWaitDeadline = _waitingSince + (hasAd ? Math.Max(AdWaitTimeout, GroupWaitTimeout) : GroupWaitTimeout);
         }
     }
 }

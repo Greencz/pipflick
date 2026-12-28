@@ -97,6 +97,37 @@ public interface IWatchTogetherManager
     /// <param name="isBehind">Whether it is behind the group.</param>
     /// <param name="bufferedSeconds">How many seconds of the film are already on the device.</param>
     /// <param name="waitsForTicks">The part of the film the device waits for, when that is not where it is.</param>
+    /// <param name="knownReason">What holds the device up, when its player knows it.</param>
     /// <returns>Whether the device is watching with a group.</returns>
-    Task<bool> ReportStatusAsync(SessionInfo session, WatchStatusDto status, bool isBehind, double bufferedSeconds, long? waitsForTicks = null);
+    Task<bool> ReportStatusAsync(SessionInfo session, WatchStatusDto status, bool isBehind, double bufferedSeconds, long? waitsForTicks = null, WatchDelayReason? knownReason = null);
+
+    /// <summary>
+    /// Gets the addresses a group can play.
+    /// </summary>
+    /// <param name="userId">The id of the user who asks.</param>
+    /// <param name="groupId">The id of the group.</param>
+    /// <returns>The addresses, or <c>null</c> if the user is not in the group.</returns>
+    Task<IReadOnlyList<WatchLinkDto>?> GetLinksAsync(Guid userId, Guid groupId);
+
+    /// <summary>
+    /// Writes down an address, so that its id can go into the queue of the group.
+    /// </summary>
+    /// <param name="userId">The id of the user who adds it.</param>
+    /// <param name="groupId">The id of the group.</param>
+    /// <param name="url">The address, which has to pass <see cref="WatchLinkAddress.IsAllowed"/>.</param>
+    /// <param name="kind">What plays it.</param>
+    /// <param name="title">The title, if a browser knows it.</param>
+    /// <param name="runTimeTicks">The running time, if a browser knows it.</param>
+    /// <returns>The address, or <c>null</c> if the user is not in the group or the group has too many.</returns>
+    Task<WatchLinkDto?> AddLinkAsync(Guid userId, Guid groupId, string url, WatchLinkKind kind, string? title, long? runTimeTicks);
+
+    /// <summary>
+    /// Fills in how long an address is, if nobody did yet.
+    /// </summary>
+    /// <param name="userId">The id of the user whose browser found out.</param>
+    /// <param name="groupId">The id of the group.</param>
+    /// <param name="linkId">The id of the address.</param>
+    /// <param name="runTimeTicks">The running time.</param>
+    /// <returns>Whether the user is in the group.</returns>
+    Task<bool> SetLinkRunTimeAsync(Guid userId, Guid groupId, Guid linkId, long runTimeTicks);
 }

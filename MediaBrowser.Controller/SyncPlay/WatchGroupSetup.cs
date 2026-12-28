@@ -22,4 +22,15 @@ public record WatchGroupSetup(
     IReadOnlyList<Guid> Queue,
     int PlayingIndex,
     long PositionTicks,
-    bool IsPlaying);
+    bool IsPlaying)
+{
+    /// <summary>
+    /// Gets who added each item of the queue, in the same order.
+    /// </summary>
+    public IReadOnlyList<Guid> QueueAddedBy { get; init; } = [];
+
+    /// <summary>
+    /// Gets the addresses the group can play.
+    /// </summary>
+    public IReadOnlyList<WatchGroupSetupLink> Links { get; init; } = [];
+}
