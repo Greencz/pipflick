@@ -1,0 +1,227 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Emby.Server.Implementations.SyncPlay;
+using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Database.Implementations.Enums;
+using Jellyfin.Server.Implementations.Tests.Item;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Session;
+using MediaBrowser.Controller.SyncPlay;
+using MediaBrowser.Controller.SyncPlay.PlaybackRequests;
+using MediaBrowser.Controller.SyncPlay.Requests;
+using MediaBrowser.Model.Session;
+using MediaBrowser.Model.SyncPlay;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using Xunit;
+
+namespace Jellyfin.Server.Implementations.Tests.SyncPlay;
+
+public sealed class WatchTogetherManagerTests : SqliteDbTestFixture
+{
+    private static readonly Guid _film = Guid.NewGuid();
+    private static readonly long _hour = TimeSpan.FromHours(1).Ticks;
+
+    private readonly User _anna = new("anna", "provider", "provider");
+    private readonly User _ben = new("ben", "provider", "provider");
+    private readonly User _carl = new("carl", "provider", "provider");
+    private readonly Mock<ISessionManager> _sessions = new();
+    private readonly Mock<IUserManager> _users = new();
+    private readonly Mock<ILibraryManager> _library = new();
+
+    private SyncPlayManager _live;
+    private WatchTogetherManager _manager;
+    private Guid _playlistItemId;
+
+    public WatchTogetherManagerTests()
+    {
+        var everyone = new[] { _anna, _ben, _carl };
+        using (var context = CreateDbContext())
+        {
+            context.Users.AddRange(everyone);
+            context.SaveChanges();
+        }
+
+        _users.Setup(m => m.GetUsers()).Returns(everyone);
+        _users.Setup(m => m.GetUserById(It.IsAny<Guid>())).Returns((Guid id) => everyone.FirstOrDefault(user => user.Id.Equals(id)));
+        _sessions.Setup(m => m.Sessions).Returns([]);
+
+        var item = new Mock<BaseItem> { CallBase = true };
+        item.Object.Id = _film;
+        item.Object.Name = "Charade";
+        item.Object.RunTimeTicks = 2 * _hour;
+        item.Setup(i => i.IsVisibleStandalone(It.IsAny<User>())).Returns(true);
+        _library.Setup(m => m.GetItemById(_film)).Returns(item.Object);
+
+        (_live, _manager) = Start();
+    }
+
+    [Fact]
+    public async Task CreateGroup_WithTheSamePeopleAgain_FindsTheirGroup()
+    {
+        var first = await _manager.CreateGroupAsync(_anna.Id, [_ben.Id]);
+        var second = await _manager.CreateGroupAsync(_ben.Id, [_anna.Id]);
+        var other = await _manager.CreateGroupAsync(_anna.Id, [_ben.Id, _carl.Id]);
+
+        Assert.Equal(first.Id, second.Id);
+        Assert.NotEqual(first.Id, other.Id);
+        Assert.Equal([0, 1, 2], other.Members.Select(member => member.Color));
+    }
+
+    [Fact]
+    public async Task Connect_ByAnInvitedPerson_AcceptsTheInvitation()
+    {
+        var group = await _manager.CreateGroupAsync(_anna.Id, [_ben.Id]);
+        var invitation = Assert.Single(await _manager.GetGroupsAsync(_ben.Id));
+        Assert.False(invitation.IsJoined);
+        Assert.Equal("anna", invitation.InvitedBy);
+
+        Assert.True(await _manager.ConnectAsync(Session(_ben), group.Id));
+
+        var joined = Assert.Single(await _manager.GetGroupsAsync(_ben.Id));
+        Assert.True(joined.IsJoined);
+        Assert.True(joined.Members.Single(member => member.UserId.Equals(_ben.Id)).IsConnected);
+    }
+
+    [Fact]
+    public async Task Group_IsInvisibleToOthers()
+    {
+        var group = await _manager.CreateGroupAsync(_anna.Id, [_ben.Id]);
+        await _manager.ConnectAsync(Session(_anna), group.Id);
+
+        var stranger = Session(_carl);
+        Assert.False(await _manager.ConnectAsync(stranger, group.Id));
+        Assert.False(await _manager.LeaveAsync(_carl.Id, group.Id));
+        Assert.False(await _manager.InviteAsync(_carl.Id, group.Id, [_carl.Id]));
+        Assert.Empty(_live.ListGroups(stranger, new ListGroupsRequest()));
+        Assert.Null(_live.GetGroup(stranger, group.Id));
+
+        _live.JoinGroup(stranger, new JoinGroupRequest(group.Id), CancellationToken.None);
+        Assert.False(_live.IsUserActive(_carl.Id));
+    }
+
+    [Fact]
+    public async Task Invited_CannotInviteOrChangeSettingsBeforeJoining()
+    {
+        var group = await _manager.CreateGroupAsync(_anna.Id, [_ben.Id]);
+
+        Assert.False(await _manager.InviteAsync(_ben.Id, group.Id, [_carl.Id]));
+        Assert.False(await _manager.UpdateGroupAsync(_ben.Id, group.Id, "Mine", WatchGroupBehindMode.ShowOnly));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Connect_AfterEveryoneWasGone_ContinuesWhereItWas(bool serverRestarted)
+    {
+        var group = await _manager.CreateGroupAsync(_anna.Id, [_ben.Id]);
+        var snapshots = new List<WatchGroupSnapshot>();
+        _live.WatchGroupChanged += (_, snapshot) => snapshots.Add(snapshot);
+
+        var session = Session(_anna);
+        await _manager.ConnectAsync(session, group.Id);
+        _live.HandleRequest(session, new PlayGroupRequest([_film], 0, _hour), CancellationToken.None);
+        _sessions.Raise(m => m.SessionEnded += null, _sessions.Object, new SessionEventArgs { SessionInfo = session });
+        foreach (var snapshot in snapshots.ToList())
+        {
+            await _manager.SaveAsync(snapshot);
+        }
+
+        Assert.Null(_live.GetWatchGroup(group.Id));
+        if (serverRestarted)
+        {
+            _manager.Dispose();
+            _live.Dispose();
+            (_live, _manager) = Start();
+        }
+
+        var remembered = Assert.Single(await _manager.GetGroupsAsync(_anna.Id));
+        Assert.Equal("Charade", remembered.ItemName);
+        Assert.Equal(_hour, remembered.PositionTicks);
+        Assert.False(remembered.IsLive);
+
+        await _manager.ConnectAsync(Session(_anna), group.Id);
+
+        var live = _live.GetWatchGroup(group.Id);
+        Assert.NotNull(live);
+        Assert.Equal([_film], live.Queue);
+        Assert.Equal(_hour, live.PositionTicks);
+        Assert.True(live.IsPlaying);
+    }
+
+    [Fact]
+    public async Task Leave_DisconnectsAndTheLastOneRemovesTheGroup()
+    {
+        var group = await _manager.CreateGroupAsync(_anna.Id, [_ben.Id]);
+        await _manager.ConnectAsync(Session(_anna), group.Id);
+        await _manager.ConnectAsync(Session(_ben), group.Id);
+
+        Assert.True(await _manager.LeaveAsync(_anna.Id, group.Id));
+        Assert.False(_live.IsUserActive(_anna.Id));
+        Assert.True(_live.IsUserActive(_ben.Id));
+        Assert.Empty(await _manager.GetGroupsAsync(_anna.Id));
+
+        Assert.True(await _manager.LeaveAsync(_ben.Id, group.Id));
+        using var context = CreateDbContext();
+        Assert.Empty(context.WatchGroups);
+    }
+
+    [Theory]
+    [InlineData(WatchGroupBehindMode.PauseEveryone, false)]
+    [InlineData(WatchGroupBehindMode.CatchUp, true)]
+    [InlineData(WatchGroupBehindMode.ShowOnly, true)]
+    public async Task SomebodyBuffers_OnlyPausesTheOthersWhenTheGroupWantsThat(WatchGroupBehindMode mode, bool keepsPlaying)
+    {
+        var group = await _manager.CreateGroupAsync(_anna.Id, [_ben.Id]);
+        await _manager.UpdateGroupAsync(_anna.Id, group.Id, null, mode);
+        var anna = Session(_anna);
+        var ben = Session(_ben);
+        await _manager.ConnectAsync(anna, group.Id);
+        await _manager.ConnectAsync(ben, group.Id);
+        _live.HandleRequest(anna, new PlayGroupRequest([_film], 0, 0), CancellationToken.None);
+
+        var commands = new List<SendCommandType>();
+        _sessions
+            .Setup(m => m.SendSyncPlayCommand(anna.Id, It.IsAny<SendCommand>(), It.IsAny<CancellationToken>()))
+            .Callback((string _, SendCommand command, CancellationToken _) => commands.Add(command.Command))
+            .Returns(Task.CompletedTask);
+
+        var playlistItem = _playlistItemId;
+        foreach (var session in new[] { anna, ben })
+        {
+            _live.HandleRequest(session, new ReadyGroupRequest(DateTime.UtcNow, 0, false, playlistItem), CancellationToken.None);
+        }
+
+        Assert.Contains(SendCommandType.Unpause, commands);
+        commands.Clear();
+
+        _live.HandleRequest(ben, new BufferGroupRequest(DateTime.UtcNow, 0, false, playlistItem), CancellationToken.None);
+
+        Assert.Equal(!keepsPlaying, commands.Contains(SendCommandType.Pause));
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        _manager.Dispose();
+        _live.Dispose();
+        base.Dispose(disposing);
+    }
+
+    private (SyncPlayManager Live, WatchTogetherManager Manager) Start()
+    {
+        _sessions
+            .Setup(m => m.SendSyncPlayGroupUpdate(It.IsAny<string>(), It.IsAny<GroupUpdate<PlayQueueUpdate>>(), It.IsAny<CancellationToken>()))
+            .Callback((string _, GroupUpdate<PlayQueueUpdate> update, CancellationToken _) => _playlistItemId = update.Data.Playlist.Count > 0 ? update.Data.Playlist[0].PlaylistItemId : Guid.Empty)
+            .Returns(Task.CompletedTask);
+        var live = new SyncPlayManager(NullLoggerFactory.Instance, _users.Object, _sessions.Object, _library.Object);
+        var manager = new WatchTogetherManager(CreateDbContextFactory(), live, _sessions.Object, _users.Object, _library.Object, NullLogger<WatchTogetherManager>.Instance);
+        return (live, manager);
+    }
+
+    private SessionInfo Session(User user)
+        => new(_sessions.Object, NullLogger.Instance) { Id = user.Username, UserId = user.Id, UserName = user.Username };
+}

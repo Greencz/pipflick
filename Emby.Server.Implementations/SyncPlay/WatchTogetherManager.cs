@@ -1,0 +1,395 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Channels;
+using System.Threading.Tasks;
+using Jellyfin.Data;
+using Jellyfin.Database.Implementations;
+using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Database.Implementations.Enums;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.TV;
+using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Session;
+using MediaBrowser.Controller.SyncPlay;
+using MediaBrowser.Model.Session;
+using MediaBrowser.Model.SyncPlay;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace Emby.Server.Implementations.SyncPlay;
+
+/// <summary>
+/// Keeps the groups of people who watch together in the database, and the live groups in step with them.
+/// </summary>
+public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
+{
+    /// <summary>
+    /// Whoever is this far into something has seen it.
+    /// </summary>
+    private const double FinishedShare = 0.95;
+
+    private readonly Channel<WatchGroupSnapshot> _changes = Channel.CreateUnbounded<WatchGroupSnapshot>(new UnboundedChannelOptions { SingleReader = true });
+    private readonly SemaphoreSlim _writeLock = new(1, 1);
+
+    private readonly IDbContextFactory<JellyfinDbContext> _dbProvider;
+    private readonly ISyncPlayManager _syncPlayManager;
+    private readonly ISessionManager _sessionManager;
+    private readonly IUserManager _userManager;
+    private readonly ILibraryManager _libraryManager;
+    private readonly ILogger<WatchTogetherManager> _logger;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="WatchTogetherManager"/> class.
+    /// </summary>
+    /// <param name="dbProvider">The database context factory.</param>
+    /// <param name="syncPlayManager">The manager of the live groups.</param>
+    /// <param name="sessionManager">The session manager.</param>
+    /// <param name="userManager">The user manager.</param>
+    /// <param name="libraryManager">The library manager.</param>
+    /// <param name="logger">The logger.</param>
+    public WatchTogetherManager(
+        IDbContextFactory<JellyfinDbContext> dbProvider,
+        ISyncPlayManager syncPlayManager,
+        ISessionManager sessionManager,
+        IUserManager userManager,
+        ILibraryManager libraryManager,
+        ILogger<WatchTogetherManager> logger)
+    {
+        _dbProvider = dbProvider;
+        _syncPlayManager = syncPlayManager;
+        _sessionManager = sessionManager;
+        _userManager = userManager;
+        _libraryManager = libraryManager;
+        _logger = logger;
+        _syncPlayManager.WatchGroupChanged += OnWatchGroupChanged;
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<WatchGroupDto>> GetGroupsAsync(Guid userId)
+    {
+        var context = await _dbProvider.CreateDbContextAsync().ConfigureAwait(false);
+        await using (context.ConfigureAwait(false))
+        {
+            var groups = await context.WatchGroups
+                .AsNoTracking()
+                .Include(group => group.Members)
+                .Where(group => group.Members.Any(member => member.UserId.Equals(userId)))
+                .OrderByDescending(group => group.DateLastActivity)
+                .ToListAsync()
+                .ConfigureAwait(false);
+            return groups.Select(group => ToDto(group, userId)).ToList();
+        }
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<WatchPersonDto> GetPeople(Guid userId)
+    {
+        var online = _sessionManager.Sessions.Where(session => session.IsActive).Select(session => session.UserId).ToHashSet();
+        return _userManager.GetUsers()
+            .Where(user => !user.Id.Equals(userId) && !user.HasPermission(PermissionKind.IsDisabled) && user.SyncPlayAccess != SyncPlayUserAccessType.None)
+            .Select(user => new WatchPersonDto { Id = user.Id, Name = user.Username, IsOnline = online.Contains(user.Id) })
+            .OrderByDescending(person => person.IsOnline)
+            .ThenBy(person => person.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+    }
+
+    /// <inheritdoc />
+    public Task<WatchGroupDto> CreateGroupAsync(Guid userId, IReadOnlyCollection<Guid> otherUserIds)
+        => WriteAsync(async context =>
+        {
+            var people = GetAllowed(userId, otherUserIds);
+            var everyone = people.Append(userId).ToHashSet();
+
+            var mine = await context.WatchGroups
+                .Include(group => group.Members)
+                .Where(group => group.Members.Any(member => member.UserId.Equals(userId)))
+                .ToListAsync()
+                .ConfigureAwait(false);
+            var group = mine
+                .Where(i => i.Members.Count == everyone.Count && i.Members.All(member => everyone.Contains(member.UserId)))
+                .MaxBy(i => i.DateLastActivity);
+
+            if (group is null)
+            {
+                var now = DateTime.UtcNow;
+                group = new WatchGroup { Id = Guid.NewGuid(), Queue = [], DateCreated = now, DateLastActivity = now };
+                AddMember(group, userId, null);
+                foreach (var person in people)
+                {
+                    AddMember(group, person, userId);
+                }
+
+                context.WatchGroups.Add(group);
+            }
+            else
+            {
+                group.Members.First(member => member.UserId.Equals(userId)).IsJoined = true;
+                group.DateLastActivity = DateTime.UtcNow;
+            }
+
+            await context.SaveChangesAsync().ConfigureAwait(false);
+            await NotifyAsync(group).ConfigureAwait(false);
+            return ToDto(group, userId);
+        });
+
+    /// <inheritdoc />
+    public Task<bool> InviteAsync(Guid userId, Guid groupId, IReadOnlyCollection<Guid> otherUserIds)
+        => ChangeAsync(userId, groupId, true, (_, group, _) =>
+        {
+            foreach (var person in GetAllowed(userId, otherUserIds).Where(id => group.Members.All(member => !member.UserId.Equals(id))))
+            {
+                AddMember(group, person, userId);
+            }
+        });
+
+    /// <inheritdoc />
+    public Task<bool> UpdateGroupAsync(Guid userId, Guid groupId, string? name, WatchGroupBehindMode behindMode)
+        => ChangeAsync(userId, groupId, true, (_, group, _) =>
+        {
+            group.Name = string.IsNullOrWhiteSpace(name) ? null : name.Trim();
+            group.BehindMode = behindMode;
+        });
+
+    /// <inheritdoc />
+    public async Task<bool> ConnectAsync(SessionInfo session, Guid groupId, bool resume = true)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+
+        WatchGroupSetup? setup = null;
+        var isMember = await ChangeAsync(session.UserId, groupId, false, (_, group, me) =>
+        {
+            me.IsJoined = true;
+            setup = ToSetup(group);
+            if (!resume)
+            {
+                setup = setup with { Queue = [] };
+            }
+        }).ConfigureAwait(false);
+
+        if (isMember)
+        {
+            _syncPlayManager.ConnectWatchGroup(session, setup!, CancellationToken.None);
+        }
+
+        return isMember;
+    }
+
+    /// <inheritdoc />
+    public Task<bool> LeaveAsync(Guid userId, Guid groupId)
+        => ChangeAsync(userId, groupId, false, (context, group, me) =>
+        {
+            group.Members.Remove(me);
+            context.WatchGroupMembers.Remove(me);
+            // Nobody can watch together alone, but whoever still watches is not thrown out
+            if (!group.Members.Any(member => member.IsJoined) || (group.Members.Count == 1 && _syncPlayManager.GetWatchGroup(groupId) is null))
+            {
+                context.WatchGroups.Remove(group);
+            }
+        });
+
+    /// <inheritdoc />
+    public override void Dispose()
+    {
+        _syncPlayManager.WatchGroupChanged -= OnWatchGroupChanged;
+        _writeLock.Dispose();
+        base.Dispose();
+        GC.SuppressFinalize(this);
+    }
+
+    /// <inheritdoc />
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        await foreach (var snapshot in _changes.Reader.ReadAllAsync(stoppingToken).ConfigureAwait(false))
+        {
+            try
+            {
+                await SaveAsync(snapshot).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Could not save what group {GroupId} is watching", snapshot.GroupId);
+            }
+        }
+    }
+
+    private static void AddMember(WatchGroup group, Guid userId, Guid? invitedBy)
+    {
+        var color = 0;
+        while (group.Members.Any(member => member.Color == color))
+        {
+            color++;
+        }
+
+        group.Members.Add(new WatchGroupMember
+        {
+            GroupId = group.Id,
+            UserId = userId,
+            Color = color,
+            IsJoined = invitedBy is null,
+            InvitedBy = invitedBy,
+            DateAdded = DateTime.UtcNow
+        });
+    }
+
+    private void OnWatchGroupChanged(object? sender, WatchGroupSnapshot snapshot) => _changes.Writer.TryWrite(snapshot);
+
+    /// <summary>
+    /// Saves where a group is. Internal so tests can wait for it.
+    /// </summary>
+    /// <param name="snapshot">What the group is doing.</param>
+    /// <returns>A task that ends when it is saved and the members were told.</returns>
+    internal Task SaveAsync(WatchGroupSnapshot snapshot)
+        => WriteAsync(async context =>
+        {
+            var group = await context.WatchGroups
+                .Include(i => i.Members)
+                .FirstOrDefaultAsync(i => i.Id.Equals(snapshot.GroupId))
+                .ConfigureAwait(false);
+            if (group is null)
+            {
+                return false;
+            }
+
+            // An idle group has nothing to remember, what it watched before is still what it can continue
+            if (!snapshot.IsIdle && snapshot.Queue.Count > 0)
+            {
+                group.Queue = snapshot.Queue.ToList();
+                group.PlayingIndex = Math.Max(snapshot.PlayingIndex, 0);
+                group.PositionTicks = snapshot.PositionTicks;
+                group.IsPlaying = snapshot.IsPlaying;
+                group.DateLastActivity = DateTime.UtcNow;
+                await context.SaveChangesAsync().ConfigureAwait(false);
+            }
+
+            if (!snapshot.IsRoutine)
+            {
+                await NotifyAsync(group).ConfigureAwait(false);
+            }
+
+            return true;
+        });
+
+    /// <summary>
+    /// Only one change at a time, two people pressing the same button would otherwise make two groups.
+    /// </summary>
+    private async Task<T> WriteAsync<T>(Func<JellyfinDbContext, Task<T>> action)
+    {
+        await _writeLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var context = await _dbProvider.CreateDbContextAsync().ConfigureAwait(false);
+            await using (context.ConfigureAwait(false))
+            {
+                return await action(context).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    private Task<bool> ChangeAsync(Guid userId, Guid groupId, bool onlyJoined, Action<JellyfinDbContext, WatchGroup, WatchGroupMember> change)
+        => WriteAsync(async context =>
+        {
+            var group = await context.WatchGroups
+                .Include(i => i.Members)
+                .FirstOrDefaultAsync(i => i.Id.Equals(groupId))
+                .ConfigureAwait(false);
+            var me = group?.Members.FirstOrDefault(member => member.UserId.Equals(userId));
+            if (group is null || me is null || (onlyJoined && !me.IsJoined))
+            {
+                return false;
+            }
+
+            var before = group.Members.Select(member => member.UserId).ToList();
+            change(context, group, me);
+            if (context.ChangeTracker.HasChanges())
+            {
+                await context.SaveChangesAsync().ConfigureAwait(false);
+                _syncPlayManager.UpdateWatchGroup(ToSetup(group));
+                await NotifyAsync(group, before).ConfigureAwait(false);
+            }
+
+            return true;
+        });
+
+    private List<Guid> GetAllowed(Guid userId, IReadOnlyCollection<Guid> userIds)
+    {
+        var allowed = GetPeople(userId).Select(person => person.Id).ToHashSet();
+        return userIds.Distinct().Where(allowed.Contains).ToList();
+    }
+
+    private Task NotifyAsync(WatchGroup group, IEnumerable<Guid>? alsoTell = null)
+        => _sessionManager.SendMessageToUserSessions(
+            group.Members.Select(member => member.UserId).Concat(alsoTell ?? []).Distinct().ToList(),
+            SessionMessageType.WatchTogether,
+            new WatchTogetherUpdate(group.Id),
+            CancellationToken.None);
+
+    private string GetName(Guid userId) => _userManager.GetUserById(userId)?.Username ?? string.Empty;
+
+    private WatchGroupSetup ToSetup(WatchGroup group)
+        => new(
+            group.Id,
+            group.Name ?? string.Join(", ", group.Members.OrderBy(member => member.Color).Select(member => GetName(member.UserId))),
+            group.Members.Where(member => member.IsJoined).Select(member => member.UserId).ToHashSet(),
+            group.BehindMode == WatchGroupBehindMode.PauseEveryone,
+            group.Queue.ToList(),
+            group.PlayingIndex,
+            group.PositionTicks,
+            group.IsPlaying);
+
+    private WatchGroupDto ToDto(WatchGroup group, Guid userId)
+    {
+        var me = group.Members.First(member => member.UserId.Equals(userId));
+        var live = _syncPlayManager.GetWatchGroup(group.Id);
+        var dto = new WatchGroupDto
+        {
+            Id = group.Id,
+            Name = group.Name,
+            BehindMode = group.BehindMode,
+            IsJoined = me.IsJoined,
+            InvitedBy = me.InvitedBy is { } inviter ? GetName(inviter) : null,
+            Members = group.Members
+                .OrderBy(member => member.Color)
+                .Select(member => new WatchGroupMemberDto
+                {
+                    UserId = member.UserId,
+                    Name = GetName(member.UserId),
+                    Color = member.Color,
+                    IsJoined = member.IsJoined,
+                    IsConnected = live is not null && live.ConnectedUsers.Contains(member.UserId)
+                })
+                .ToList()
+        };
+
+        var isLive = live is { IsIdle: false, ConnectedUsers.Count: > 0 };
+        IReadOnlyList<Guid> queue = isLive ? live!.Queue : group.Queue.ToList();
+        var index = isLive ? live!.PlayingIndex : group.PlayingIndex;
+        if (index < 0 || index >= queue.Count
+            || _libraryManager.GetItemById(queue[index]) is not { } item
+            || _userManager.GetUserById(userId) is not { } user
+            || !item.IsVisibleStandalone(user))
+        {
+            return dto;
+        }
+
+        var position = isLive ? live!.PositionTicks : group.PositionTicks;
+        if (!isLive && item.RunTimeTicks is { } length && position > length * FinishedShare)
+        {
+            return dto;
+        }
+
+        dto.ItemId = item.Id;
+        dto.ItemName = item is Episode episode ? $"{episode.SeriesName}: {episode.Name}" : item.Name;
+        dto.PositionTicks = position;
+        dto.RunTimeTicks = item.RunTimeTicks ?? 0;
+        dto.IsLive = isLive;
+        dto.IsPaused = isLive && !live!.IsPlaying;
+        return dto;
+    }
+}

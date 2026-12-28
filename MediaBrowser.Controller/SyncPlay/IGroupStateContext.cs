@@ -16,6 +16,12 @@ namespace MediaBrowser.Controller.SyncPlay
     public interface IGroupStateContext
     {
         /// <summary>
+        /// Gets a value indicating whether the group pauses when somebody falls behind.
+        /// </summary>
+        /// <value><c>true</c> if it waits; <c>false</c> if the others keep watching.</value>
+        bool WaitsForEveryone { get; }
+
+        /// <summary>
         /// Gets the default ping value used for sessions, in milliseconds.
         /// </summary>
         /// <value>The default ping value used for sessions, in milliseconds.</value>

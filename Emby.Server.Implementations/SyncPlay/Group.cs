@@ -141,7 +141,20 @@ namespace Emby.Server.Implementations.SyncPlay
         /// Gets the group identifier.
         /// </summary>
         /// <value>The group identifier.</value>
-        public Guid GroupId { get; } = Guid.NewGuid();
+        public Guid GroupId { get; init; } = Guid.NewGuid();
+
+        /// <summary>
+        /// Gets the ids of the users who may see and join the group, or null when everybody may.
+        /// </summary>
+        public IReadOnlySet<Guid> Members { get; private set; }
+
+        /// <inheritdoc />
+        public bool WaitsForEveryone { get; private set; } = true;
+
+        /// <summary>
+        /// Gets or sets the last snapshot that was passed on.
+        /// </summary>
+        internal WatchGroupSnapshot LastSnapshot { get; set; }
 
         /// <summary>
         /// Gets the group name.
@@ -280,6 +293,72 @@ namespace Emby.Server.Implementations.SyncPlay
         /// </summary>
         /// <returns><c>true</c> if the group is empty, <c>false</c> otherwise.</returns>
         public bool IsGroupEmpty() => _participants.Count == 0;
+
+        /// <summary>
+        /// Checks whether a user may see and join the group.
+        /// </summary>
+        /// <param name="userId">The id of the user.</param>
+        /// <returns><c>true</c> if the user may; <c>false</c> otherwise.</returns>
+        public bool IsOpenTo(Guid userId) => Members is null || Members.Contains(userId);
+
+        /// <summary>
+        /// Applies the settings of a lasting group.
+        /// </summary>
+        /// <param name="setup">The settings.</param>
+        public void Configure(WatchGroupSetup setup)
+        {
+            GroupName = setup.Name;
+            Members = setup.Members;
+            WaitsForEveryone = setup.WaitsForEveryone;
+        }
+
+        /// <summary>
+        /// Puts a lasting group back where it was.
+        /// </summary>
+        /// <param name="setup">The group.</param>
+        public void Restore(WatchGroupSetup setup)
+        {
+            Configure(setup);
+            if (setup.Queue.Count == 0
+                || setup.Queue.Any(id => _libraryManager.GetItemById(id) is null)
+                || !SetPlayQueue(setup.Queue, setup.PlayingIndex, setup.PositionTicks))
+            {
+                return;
+            }
+
+            SetState(new WaitingGroupState(_loggerFactory) { ResumePlaying = setup.IsPlaying });
+        }
+
+        /// <summary>
+        /// Gets the sessions of users who may no longer be in the group.
+        /// </summary>
+        /// <returns>The sessions.</returns>
+        public IReadOnlyList<SessionInfo> GetUnwantedSessions()
+            => _participantSessions.Values.Where(session => !IsOpenTo(session.UserId)).ToList();
+
+        /// <summary>
+        /// Describes what the group is doing.
+        /// </summary>
+        /// <param name="isRoutine">Whether only the position moved on.</param>
+        /// <returns>The snapshot.</returns>
+        public WatchGroupSnapshot GetSnapshot(bool isRoutine)
+        {
+            var position = PositionTicks;
+            if (_state.Type == GroupStateType.Playing)
+            {
+                position += Math.Max((DateTime.UtcNow - LastActivity).Ticks, 0);
+            }
+
+            return new WatchGroupSnapshot(
+                GroupId,
+                _participants.Values.Select(member => member.UserId).ToHashSet(),
+                PlayQueue.GetPlaylist().Select(item => item.ItemId).ToList(),
+                PlayQueue.PlayingItemIndex,
+                SanitizePositionTicks(position),
+                _state is PlayingGroupState || _state is WaitingGroupState { ResumePlaying: true },
+                _state.Type == GroupStateType.Idle,
+                isRoutine);
+        }
 
         /// <summary>
         /// Initializes the group with the session's info.
@@ -528,6 +607,11 @@ namespace Emby.Server.Implementations.SyncPlay
         /// <inheritdoc />
         public bool IsBuffering()
         {
+            if (!WaitsForEveryone)
+            {
+                return false;
+            }
+
             foreach (var session in _participants.Values)
             {
                 if (session.IsBuffering && !session.IgnoreGroupWait)

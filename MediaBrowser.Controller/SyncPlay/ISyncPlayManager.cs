@@ -15,6 +15,11 @@ namespace MediaBrowser.Controller.SyncPlay
     public interface ISyncPlayManager
     {
         /// <summary>
+        /// Raised when a lasting group changed. Handlers run while the group is locked and have to be quick.
+        /// </summary>
+        event EventHandler<WatchGroupSnapshot> WatchGroupChanged;
+
+        /// <summary>
         /// Creates a new group.
         /// </summary>
         /// <param name="session">The session that's creating the group.</param>
@@ -69,5 +74,33 @@ namespace MediaBrowser.Controller.SyncPlay
         /// <param name="userId">The user identifier to check.</param>
         /// <returns><c>true</c> if the user is using SyncPlay; <c>false</c> otherwise.</returns>
         bool IsUserActive(Guid userId);
+
+        /// <summary>
+        /// Adds a session to a lasting group, which continues where it was if nobody is in it.
+        /// </summary>
+        /// <param name="session">The session.</param>
+        /// <param name="setup">The group.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        void ConnectWatchGroup(SessionInfo session, WatchGroupSetup setup, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Applies new settings to a lasting group, if somebody is in it.
+        /// </summary>
+        /// <param name="setup">The group.</param>
+        void UpdateWatchGroup(WatchGroupSetup setup);
+
+        /// <summary>
+        /// Gets what a lasting group is doing right now.
+        /// </summary>
+        /// <param name="groupId">The id of the group.</param>
+        /// <returns>The snapshot, or null when nobody is in it.</returns>
+        WatchGroupSnapshot GetWatchGroup(Guid groupId);
+
+        /// <summary>
+        /// Gets the lasting group a session is in.
+        /// </summary>
+        /// <param name="sessionId">The id of the session.</param>
+        /// <returns>The id of the group, or null.</returns>
+        Guid? GetWatchGroupId(string sessionId);
     }
 }

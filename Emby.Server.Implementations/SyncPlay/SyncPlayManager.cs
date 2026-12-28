@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Session;
@@ -22,6 +23,11 @@ namespace Emby.Server.Implementations.SyncPlay
         /// How often, in milliseconds, the groups are checked for a spent wait deadline.
         /// </summary>
         private const int GroupWaitSweepInterval = 1000;
+
+        /// <summary>
+        /// After how many checks the positions of the groups are passed on, to be saved.
+        /// </summary>
+        private const int SavePositionSweeps = 10;
 
         /// <summary>
         /// The logger.
@@ -79,6 +85,8 @@ namespace Emby.Server.Implementations.SyncPlay
         /// </summary>
         private readonly Timer _groupWaitTimer;
 
+        private int _sweeps;
+
         private bool _disposed = false;
 
         /// <summary>
@@ -102,6 +110,9 @@ namespace Emby.Server.Implementations.SyncPlay
             _sessionManager.SessionEnded += OnSessionEnded;
             _groupWaitTimer = new Timer(_ => OnGroupWaitTimerTick(), null, Timeout.Infinite, Timeout.Infinite);
         }
+
+        /// <inheritdoc />
+        public event EventHandler<WatchGroupSnapshot> WatchGroupChanged;
 
         /// <summary>
         /// Gets the maximum time, in milliseconds, a group waits for its members to report ready.
@@ -177,7 +188,7 @@ namespace Emby.Server.Implementations.SyncPlay
             {
                 _groups.TryGetValue(request.GroupId, out Group group);
 
-                if (group is null)
+                if (group is null || !group.IsOpenTo(session.UserId))
                 {
                     _logger.LogWarning("Session {SessionId} tried to join group {GroupId} that does not exist.", session.Id, request.GroupId);
 
@@ -219,6 +230,7 @@ namespace Emby.Server.Implementations.SyncPlay
 
                     UpdateSessionsCounter(session.UserId, 1);
                     group.SessionJoin(session, request, cancellationToken);
+                    NotifyIfChanged(group);
                 }
             }
         }
@@ -256,8 +268,16 @@ namespace Emby.Server.Implementations.SyncPlay
                             throw new InvalidOperationException("Could not remove session from group!");
                         }
 
+                        // Taken while the state still tells whether the group was playing
+                        var snapshot = group.GetSnapshot(false);
                         UpdateSessionsCounter(session.UserId, -1);
                         group.SessionLeave(session, request, cancellationToken);
+                        if (group.Members is not null)
+                        {
+                            var connectedUsers = group.GetSnapshot(false).ConnectedUsers;
+                            group.LastSnapshot = snapshot with { ConnectedUsers = connectedUsers };
+                            WatchGroupChanged?.Invoke(this, group.LastSnapshot);
+                        }
 
                         if (group.IsGroupEmpty())
                         {
@@ -300,7 +320,7 @@ namespace Emby.Server.Implementations.SyncPlay
                     // Locking required as group is not thread-safe.
                     lock (group)
                     {
-                        if (group.HasAccessToPlayQueue(user))
+                        if (group.IsOpenTo(user.Id) && group.HasAccessToPlayQueue(user))
                         {
                             list.Add(group.GetInfo());
                         }
@@ -325,7 +345,7 @@ namespace Emby.Server.Implementations.SyncPlay
                     // Locking required as group is not thread-safe.
                     lock (group)
                     {
-                        if (group.GroupId.Equals(groupId) && group.HasAccessToPlayQueue(user))
+                        if (group.GroupId.Equals(groupId) && group.IsOpenTo(user.Id) && group.HasAccessToPlayQueue(user))
                         {
                             return group.GetInfo();
                         }
@@ -372,6 +392,7 @@ namespace Emby.Server.Implementations.SyncPlay
 
                     // Apply requested changes to group.
                     group.HandleRequest(session, request, cancellationToken);
+                    NotifyIfChanged(group);
                 }
             }
             else
@@ -382,6 +403,81 @@ namespace Emby.Server.Implementations.SyncPlay
                 _sessionManager.SendSyncPlayGroupUpdate(session.Id, error, CancellationToken.None);
             }
         }
+
+        /// <inheritdoc />
+        public void ConnectWatchGroup(SessionInfo session, WatchGroupSetup setup, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(session);
+            ArgumentNullException.ThrowIfNull(setup);
+
+            lock (_groupsLock)
+            {
+                if (!_groups.TryGetValue(setup.GroupId, out var group))
+                {
+                    group = new Group(_loggerFactory, _userManager, _sessionManager, _libraryManager)
+                    {
+                        GroupId = setup.GroupId,
+                        GroupWaitTimeout = GroupWaitTimeout
+                    };
+                    group.Restore(setup);
+                    _groups[group.GroupId] = group;
+                    UpdateGroupWaitTimer();
+                }
+
+                JoinGroup(session, new JoinGroupRequest(setup.GroupId), cancellationToken);
+
+                if (group.IsGroupEmpty())
+                {
+                    // Joining was refused
+                    _groups.TryRemove(group.GroupId, out _);
+                    UpdateGroupWaitTimer();
+                }
+            }
+        }
+
+        /// <inheritdoc />
+        public void UpdateWatchGroup(WatchGroupSetup setup)
+        {
+            ArgumentNullException.ThrowIfNull(setup);
+
+            lock (_groupsLock)
+            {
+                if (!_groups.TryGetValue(setup.GroupId, out var group))
+                {
+                    return;
+                }
+
+                IReadOnlyList<SessionInfo> unwanted;
+                lock (group)
+                {
+                    group.Configure(setup);
+                    unwanted = group.GetUnwantedSessions();
+                }
+
+                foreach (var session in unwanted)
+                {
+                    LeaveGroup(session, new LeaveGroupRequest(), CancellationToken.None);
+                }
+            }
+        }
+
+        /// <inheritdoc />
+        public WatchGroupSnapshot GetWatchGroup(Guid groupId)
+        {
+            if (!_groups.TryGetValue(groupId, out var group))
+            {
+                return null;
+            }
+
+            lock (group)
+            {
+                return group.Members is null ? null : group.GetSnapshot(false);
+            }
+        }
+
+        /// <inheritdoc />
+        public Guid? GetWatchGroupId(string sessionId)
+            => _sessionToGroupMap.TryGetValue(sessionId, out var group) && group.Members is not null ? group.GroupId : null;
 
         /// <inheritdoc />
         public bool IsUserActive(Guid userId)
@@ -414,6 +510,32 @@ namespace Emby.Server.Implementations.SyncPlay
             }
         }
 
+        /// <summary>
+        /// Passes on what a lasting group is doing, when that is something its members can see.
+        /// </summary>
+        private void NotifyIfChanged(Group group)
+        {
+            if (group.Members is null)
+            {
+                return;
+            }
+
+            var last = group.LastSnapshot;
+            var now = group.GetSnapshot(false);
+            if (last is not null
+                && last.IsPlaying == now.IsPlaying
+                && last.IsIdle == now.IsIdle
+                && last.PlayingIndex == now.PlayingIndex
+                && last.ConnectedUsers.SetEquals(now.ConnectedUsers)
+                && last.Queue.SequenceEqual(now.Queue))
+            {
+                return;
+            }
+
+            group.LastSnapshot = now;
+            WatchGroupChanged?.Invoke(this, now);
+        }
+
         private void UpdateGroupWaitTimer()
         {
             if (_disposed)
@@ -436,12 +558,17 @@ namespace Emby.Server.Implementations.SyncPlay
                         return;
                     }
 
+                    var savePositions = ++_sweeps % SavePositionSweeps == 0;
                     foreach (var (_, group) in _groups)
                     {
                         // Group lock required as Group is not thread-safe.
                         lock (group)
                         {
                             group.HandleGroupWaitTimeout(CancellationToken.None);
+                            if (savePositions && group.Members is not null)
+                            {
+                                WatchGroupChanged?.Invoke(this, group.GetSnapshot(true));
+                            }
                         }
                     }
                 }

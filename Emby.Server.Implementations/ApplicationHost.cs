@@ -613,6 +613,9 @@ namespace Emby.Server.Implementations
             serviceCollection.AddSingleton<IPlaylistManager, PlaylistManager>();
 
             serviceCollection.AddSingleton<ISyncPlayManager, SyncPlayManager>();
+            serviceCollection.AddSingleton(TimeProvider.System);
+            serviceCollection.AddSingleton<WatchTogetherManager>();
+            serviceCollection.AddSingleton<IWatchTogetherManager>(services => services.GetRequiredService<WatchTogetherManager>());
 
             serviceCollection.AddSingleton<IUserViewManager, UserViewManager>();
 

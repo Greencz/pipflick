@@ -94,6 +94,21 @@ public class JellyfinDbContext(DbContextOptions<JellyfinDbContext> options, ILog
     public DbSet<MediaSegment> MediaSegments => Set<MediaSegment>();
 
     /// <summary>
+    /// Gets the <see cref="DbSet{TEntity}"/> containing the groups of people who watch together.
+    /// </summary>
+    public DbSet<WatchGroup> WatchGroups => Set<WatchGroup>();
+
+    /// <summary>
+    /// Gets the <see cref="DbSet{TEntity}"/> containing the members of those groups.
+    /// </summary>
+    public DbSet<WatchGroupMember> WatchGroupMembers => Set<WatchGroupMember>();
+
+    /// <summary>
+    /// Gets the <see cref="DbSet{TEntity}"/> containing what people watched.
+    /// </summary>
+    public DbSet<PlaybackHistory> PlaybackHistory => Set<PlaybackHistory>();
+
+    /// <summary>
     /// Gets the <see cref="DbSet{TEntity}"/> containing the user data.
     /// </summary>
     public DbSet<UserData> UserData => Set<UserData>();

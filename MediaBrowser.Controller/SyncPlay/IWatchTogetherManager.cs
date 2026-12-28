@@ -1,0 +1,72 @@
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Jellyfin.Database.Implementations.Enums;
+using MediaBrowser.Controller.Session;
+using MediaBrowser.Model.SyncPlay;
+
+namespace MediaBrowser.Controller.SyncPlay;
+
+/// <summary>
+/// Keeps the groups of people who watch together.
+/// </summary>
+public interface IWatchTogetherManager
+{
+    /// <summary>
+    /// Gets the groups and invitations of a user, most recent first.
+    /// </summary>
+    /// <param name="userId">The id of the user.</param>
+    /// <returns>The groups.</returns>
+    Task<IReadOnlyList<WatchGroupDto>> GetGroupsAsync(Guid userId);
+
+    /// <summary>
+    /// Gets the people a user can ask to watch together.
+    /// </summary>
+    /// <param name="userId">The id of the user.</param>
+    /// <returns>The people.</returns>
+    IReadOnlyList<WatchPersonDto> GetPeople(Guid userId);
+
+    /// <summary>
+    /// Makes a group, or finds the one these people already have.
+    /// </summary>
+    /// <param name="userId">The id of the user.</param>
+    /// <param name="otherUserIds">The ids of the people to invite.</param>
+    /// <returns>The group.</returns>
+    Task<WatchGroupDto> CreateGroupAsync(Guid userId, IReadOnlyCollection<Guid> otherUserIds);
+
+    /// <summary>
+    /// Invites more people to a group.
+    /// </summary>
+    /// <param name="userId">The id of the user.</param>
+    /// <param name="groupId">The id of the group.</param>
+    /// <param name="otherUserIds">The ids of the people to invite.</param>
+    /// <returns>Whether the user is in the group.</returns>
+    Task<bool> InviteAsync(Guid userId, Guid groupId, IReadOnlyCollection<Guid> otherUserIds);
+
+    /// <summary>
+    /// Changes the settings of a group.
+    /// </summary>
+    /// <param name="userId">The id of the user.</param>
+    /// <param name="groupId">The id of the group.</param>
+    /// <param name="name">The name, or null to call it after its members.</param>
+    /// <param name="behindMode">What happens when somebody falls behind.</param>
+    /// <returns>Whether the user is in the group.</returns>
+    Task<bool> UpdateGroupAsync(Guid userId, Guid groupId, string? name, WatchGroupBehindMode behindMode);
+
+    /// <summary>
+    /// Starts watching with a group on one device. Accepts the invitation if there is one.
+    /// </summary>
+    /// <param name="session">The session of the device.</param>
+    /// <param name="groupId">The id of the group.</param>
+    /// <param name="resume">Whether to continue what the group watched last, if nobody is watching.</param>
+    /// <returns>Whether the user is in the group.</returns>
+    Task<bool> ConnectAsync(SessionInfo session, Guid groupId, bool resume = true);
+
+    /// <summary>
+    /// Leaves a group for good, or declines the invitation.
+    /// </summary>
+    /// <param name="userId">The id of the user.</param>
+    /// <param name="groupId">The id of the group.</param>
+    /// <returns>Whether the user was in the group.</returns>
+    Task<bool> LeaveAsync(Guid userId, Guid groupId);
+}

@@ -1,0 +1,133 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
+using System.Linq;
+using System.Threading.Tasks;
+using Jellyfin.Api.Extensions;
+using Jellyfin.Api.Helpers;
+using Jellyfin.Api.Models.WatchTogetherDtos;
+using MediaBrowser.Common.Api;
+using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Session;
+using MediaBrowser.Controller.SyncPlay;
+using MediaBrowser.Model.SyncPlay;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+
+namespace Jellyfin.Api.Controllers;
+
+/// <summary>
+/// Groups of people who watch together. The playback itself goes through <see cref="SyncPlayController"/>.
+/// </summary>
+[Authorize(Policy = Policies.SyncPlayHasAccess)]
+public class WatchTogetherController : BaseJellyfinApiController
+{
+    private readonly IWatchTogetherManager _watchTogetherManager;
+    private readonly ISessionManager _sessionManager;
+    private readonly IUserManager _userManager;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="WatchTogetherController"/> class.
+    /// </summary>
+    /// <param name="watchTogetherManager">Instance of the <see cref="IWatchTogetherManager"/> interface.</param>
+    /// <param name="sessionManager">Instance of the <see cref="ISessionManager"/> interface.</param>
+    /// <param name="userManager">Instance of the <see cref="IUserManager"/> interface.</param>
+    public WatchTogetherController(IWatchTogetherManager watchTogetherManager, ISessionManager sessionManager, IUserManager userManager)
+    {
+        _watchTogetherManager = watchTogetherManager;
+        _sessionManager = sessionManager;
+        _userManager = userManager;
+    }
+
+    /// <summary>
+    /// Gets your groups and invitations.
+    /// </summary>
+    /// <response code="200">Groups returned.</response>
+    /// <returns>The groups, most recent first.</returns>
+    [HttpGet("Groups")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public async Task<ActionResult<IEnumerable<WatchGroupDto>>> GetWatchGroups()
+        => Ok((await _watchTogetherManager.GetGroupsAsync(User.GetUserId()).ConfigureAwait(false)).AsEnumerable());
+
+    /// <summary>
+    /// Gets the people you can ask to watch together.
+    /// </summary>
+    /// <response code="200">People returned.</response>
+    /// <returns>The people, those with the app open first.</returns>
+    [HttpGet("People")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult<IEnumerable<WatchPersonDto>> GetWatchPeople()
+        => Ok(_watchTogetherManager.GetPeople(User.GetUserId()).AsEnumerable());
+
+    /// <summary>
+    /// Makes a group, or finds the one these people already have.
+    /// </summary>
+    /// <param name="request">The people to invite.</param>
+    /// <response code="200">Group returned.</response>
+    /// <returns>The group.</returns>
+    [HttpPost("Groups")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public async Task<ActionResult<WatchGroupDto>> CreateWatchGroup([FromBody, Required] WatchTogetherPeopleDto request)
+        => Ok(await _watchTogetherManager.CreateGroupAsync(User.GetUserId(), request.UserIds).ConfigureAwait(false));
+
+    /// <summary>
+    /// Changes the settings of a group.
+    /// </summary>
+    /// <param name="groupId">The id of the group.</param>
+    /// <param name="request">The settings.</param>
+    /// <response code="204">Settings saved.</response>
+    /// <response code="404">You are not in such a group.</response>
+    /// <returns>A <see cref="NoContentResult"/>.</returns>
+    [HttpPost("Groups/{groupId}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult> UpdateWatchGroup([FromRoute, Required] Guid groupId, [FromBody, Required] WatchTogetherSettingsDto request)
+        => Answer(await _watchTogetherManager.UpdateGroupAsync(User.GetUserId(), groupId, request.Name, request.BehindMode).ConfigureAwait(false));
+
+    /// <summary>
+    /// Invites more people to a group.
+    /// </summary>
+    /// <param name="groupId">The id of the group.</param>
+    /// <param name="request">The people to invite.</param>
+    /// <response code="204">People invited.</response>
+    /// <response code="404">You are not in such a group.</response>
+    /// <returns>A <see cref="NoContentResult"/>.</returns>
+    [HttpPost("Groups/{groupId}/Invite")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult> InviteToWatchGroup([FromRoute, Required] Guid groupId, [FromBody, Required] WatchTogetherPeopleDto request)
+        => Answer(await _watchTogetherManager.InviteAsync(User.GetUserId(), groupId, request.UserIds).ConfigureAwait(false));
+
+    /// <summary>
+    /// Starts watching with a group on this device, and accepts the invitation if there is one.
+    /// </summary>
+    /// <param name="groupId">The id of the group.</param>
+    /// <param name="resume">Whether to continue what the group watched last, if nobody is watching.</param>
+    /// <response code="204">Connected.</response>
+    /// <response code="404">You are not in such a group.</response>
+    /// <returns>A <see cref="NoContentResult"/>.</returns>
+    [HttpPost("Groups/{groupId}/Connect")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult> ConnectToWatchGroup([FromRoute, Required] Guid groupId, [FromQuery] bool resume = true)
+    {
+        var session = await RequestHelpers.GetSession(_sessionManager, _userManager, HttpContext).ConfigureAwait(false);
+        return Answer(await _watchTogetherManager.ConnectAsync(session, groupId, resume).ConfigureAwait(false));
+    }
+
+    /// <summary>
+    /// Leaves a group for good, or declines the invitation.
+    /// </summary>
+    /// <param name="groupId">The id of the group.</param>
+    /// <response code="204">Left the group.</response>
+    /// <response code="404">You are not in such a group.</response>
+    /// <returns>A <see cref="NoContentResult"/>.</returns>
+    [HttpPost("Groups/{groupId}/Leave")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult> LeaveWatchGroup([FromRoute, Required] Guid groupId)
+        => Answer(await _watchTogetherManager.LeaveAsync(User.GetUserId(), groupId).ConfigureAwait(false));
+
+    private ActionResult Answer(bool found) => found ? NoContent() : NotFound();
+}

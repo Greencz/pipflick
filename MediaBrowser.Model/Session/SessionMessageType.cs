@@ -35,6 +35,7 @@ namespace MediaBrowser.Model.Session
         PackageUninstalled,
         ActivityLogEntry,
         ScheduledTasksInfo,
+        WatchTogether,
 
         // Client -> Server
         ActivityLogEntryStart,
