@@ -462,6 +462,18 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
     }
 
     [Fact]
+    public async Task Cancel_WhileSearching_LeavesNoDownloadBehind()
+    {
+        await AskAsync(_anna);
+        _apps.LooksUntilFound = 3;
+        var request = (await _requests.GetAsync(_anna.Id, CancellationToken.None)).Items[0];
+        Assert.Equal(MediaRemoveResult.Removed, await _requests.RemoveAsync(_anna.Id, request.Id, false, CancellationToken.None));
+        Assert.Empty(_apps.Queue);
+        Assert.Empty(_apps.Movies);
+        Assert.StartsWith("/api/v3/queue/bulk", _apps.Sent[^2].Path, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Search_LeavesOutWhatIsHere()
     {
         var found = await _requests.SearchAsync(_anna.Id, "metropolis", CancellationToken.None);

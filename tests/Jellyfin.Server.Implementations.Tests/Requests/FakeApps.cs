@@ -45,6 +45,11 @@ public sealed partial class FakeApps : IConnectedApps
 
     public List<JsonObject> History { get; } = [];
 
+    /// <summary>
+    /// Gets or sets a search that finds a download after it was looked at this many times.
+    /// </summary>
+    public int LooksUntilFound { get; set; }
+
     public bool IsDown { get; set; }
 
     public bool IsFilmOut { get; set; } = true;
@@ -153,7 +158,12 @@ public sealed partial class FakeApps : IConnectedApps
         {
             if (name == "command")
             {
-                Commands.Add(body!);
+                // This changes nothing, it only has the queue read again
+                if (body!["name"]!.ToString() != "RefreshMonitoredDownloads")
+                {
+                    Commands.Add(body);
+                }
+
                 return null;
             }
 
@@ -188,6 +198,7 @@ public sealed partial class FakeApps : IConnectedApps
             "series/lookup" => JsonNode.Parse($"[{ShowJson}]"),
             "movie" => ToArray(Movies.Where(i => i["tmdbId"]!.GetValue<int>() == id)),
             "series" => ToArray(Series.Where(i => i["tvdbId"]!.GetValue<int>() == id)),
+            "command" => GetCommands(),
             "episode" => ToArray(Episodes),
             "queue" => new JsonObject { ["records"] = ToArray(Queue.Where(i => i["seasonNumber"] is null == isRadarr)) },
             "history/movie" or "history/series" => ToArray(History),
@@ -195,5 +206,22 @@ public sealed partial class FakeApps : IConnectedApps
             "rootfolder" => new JsonArray(new JsonObject { ["path"] = "/media/movies", ["freeSpace"] = FreeBytes }),
             _ => new JsonArray()
         };
+    }
+
+    private JsonArray GetCommands()
+    {
+        if (LooksUntilFound == 0)
+        {
+            return [];
+        }
+
+        var id = Movies[0]["id"]!.GetValue<int>();
+        if (--LooksUntilFound == 0)
+        {
+            Download(500, id);
+            return [];
+        }
+
+        return [new JsonObject { ["name"] = "MoviesSearch", ["status"] = "started", ["body"] = new JsonObject { ["movieIds"] = new JsonArray(id) } }];
     }
 }

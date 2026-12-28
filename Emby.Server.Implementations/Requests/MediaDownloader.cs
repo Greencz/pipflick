@@ -23,6 +23,8 @@ internal sealed class MediaDownloader
     private static readonly TimeSpan _shortTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan _searchTimeout = TimeSpan.FromSeconds(12);
     private static readonly TimeSpan _maxAge = TimeSpan.FromSeconds(8);
+    private static readonly TimeSpan _settleTime = TimeSpan.FromSeconds(40);
+    private static readonly TimeSpan _lookEvery = TimeSpan.FromMilliseconds(400);
 
     private readonly IConnectedApps _apps;
     private readonly ConcurrentDictionary<MediaRequestKind, (DateTime Date, Task<Activity> Activity)> _activity = new();
@@ -147,6 +149,9 @@ internal sealed class MediaDownloader
             return;
         }
 
+        // Before anything is changed, so that nothing is half done when the app does not get ready
+        await SettleAsync(ours.Kind, known.AppId, ours.DateSearched, cancellationToken).ConfigureAwait(false);
+        known = await GetKnownAsync(ours.Kind, ours.ExternalId, cancellationToken).ConfigureAwait(false) ?? known;
         _activity.TryRemove(ours.Kind, out _);
         var path = Invariant($"/api/v3/{(isMovie ? "movie" : "series")}/{known.AppId}");
         var turnedOn = SeasonNumbers.Parse(ours.SeasonsTurnedOn) ?? [];
@@ -349,6 +354,57 @@ internal sealed class MediaDownloader
         }
     }
 
+    /// <summary>
+    /// Waits until a search is over and its result is in the queue.
+    /// The app would download what it finds later on, even when the film or series is gone by then.
+    /// </summary>
+    private async Task SettleAsync(MediaRequestKind kind, int appId, DateTime searched, CancellationToken cancellationToken)
+    {
+        var app = AppFor(kind);
+        var end = DateTime.UtcNow + _settleTime;
+        var wasBusy = false;
+        while (await IsBusyAsync().ConfigureAwait(false))
+        {
+            wasBusy = true;
+            if (DateTime.UtcNow > end)
+            {
+                throw new ConnectedAppException(ConnectedAppState.Error, Invariant($"{app} is still searching"));
+            }
+
+            await Task.Delay(_lookEvery, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (!wasBusy && DateTime.UtcNow - searched > MediaStatus.SearchTime)
+        {
+            return;
+        }
+
+        // New downloads are only in the queue after the app has looked at the download program
+        var command = await _apps.SendAsync<JsonObject>(app, HttpMethod.Post, "/api/v3/command", new JsonObject { ["name"] = "RefreshMonitoredDownloads" }, null, cancellationToken).ConfigureAwait(false);
+        while (ReadInt(command?["id"]) is > 0 and var id && command!["status"]?.ToString() is "queued" or "started" && DateTime.UtcNow < end)
+        {
+            await Task.Delay(_lookEvery, cancellationToken).ConfigureAwait(false);
+            command = await _apps.SendAsync<JsonObject>(app, HttpMethod.Get, Invariant($"/api/v3/command/{id}"), null, _shortTimeout, cancellationToken).ConfigureAwait(false);
+        }
+
+        async Task<bool> IsBusyAsync()
+        {
+            var commands = await _apps.SendAsync<JsonArray>(app, HttpMethod.Get, "/api/v3/command", null, _shortTimeout, cancellationToken).ConfigureAwait(false);
+
+            // What was just added is read first and looked for after that
+            return (commands ?? []).OfType<JsonObject>().Any(i => IsRunning(i) && i["name"]?.ToString() is "MoviesSearch" or "SeriesSearch" or "SeasonSearch" or "MissingEpisodeSearch" or "RefreshMovie" or "RefreshSeries" && GetMediaIds(i).Contains(appId));
+        }
+    }
+
+    private static bool IsRunning(JsonObject command) => command["status"]?.ToString() is "queued" or "started";
+
+    private static IEnumerable<int> GetMediaIds(JsonObject command)
+        => (command["body"]?["movieIds"] as JsonArray ?? [])
+            .Concat(command["body"]?["seriesIds"] as JsonArray ?? [])
+            .Select(ReadInt)
+            .Append(ReadInt(command["body"]?["seriesId"]))
+            .Where(i => i > 0);
+
     private Task CommandAsync(ConnectedAppKind app, JsonObject command, CancellationToken cancellationToken)
         => _apps.SendAsync<JsonNode>(app, HttpMethod.Post, "/api/v3/command", command, null, cancellationToken);
 
@@ -380,9 +436,8 @@ internal sealed class MediaDownloader
         var health = await _apps.SendAsync<JsonArray>(app, HttpMethod.Get, "/api/v3/health", null, _shortTimeout, CancellationToken.None).ConfigureAwait(false);
         var searching = (commands ?? [])
             .OfType<JsonObject>()
-            .Where(i => i["status"]?.ToString() is "queued" or "started" && i["name"]?.ToString() is "MoviesSearch" or "SeriesSearch" or "SeasonSearch")
-            .SelectMany(i => (i["body"]?["movieIds"] as JsonArray ?? []).Select(ReadInt).Append(ReadInt(i["body"]?["seriesId"])))
-            .Where(i => i > 0)
+            .Where(i => IsRunning(i) && i["name"]?.ToString() is "MoviesSearch" or "SeriesSearch" or "SeasonSearch")
+            .SelectMany(GetMediaIds)
             .ToHashSet();
         var trouble = (health ?? [])
             .OfType<JsonObject>()
