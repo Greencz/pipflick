@@ -139,6 +139,11 @@ public class JellyfinDbContext(DbContextOptions<JellyfinDbContext> options, ILog
     public DbSet<MediaRequest> MediaRequests => Set<MediaRequest>();
 
     /// <summary>
+    /// Gets the <see cref="DbSet{TEntity}"/> containing what people keep from their friends.
+    /// </summary>
+    public DbSet<HiddenTitle> HiddenTitles => Set<HiddenTitle>();
+
+    /// <summary>
     /// Gets the <see cref="DbSet{TEntity}"/> containing the user data.
     /// </summary>
     public DbSet<UserData> UserData => Set<UserData>();

@@ -38,6 +38,7 @@ using Emby.Server.Implementations.ScheduledTasks;
 using Emby.Server.Implementations.Serialization;
 using Emby.Server.Implementations.Session;
 using Emby.Server.Implementations.Social;
+using Emby.Server.Implementations.Statistics;
 using Emby.Server.Implementations.Subtitles;
 using Emby.Server.Implementations.SyncPlay;
 using Emby.Server.Implementations.TV;
@@ -87,6 +88,7 @@ using MediaBrowser.Controller.Resolvers;
 using MediaBrowser.Controller.Session;
 using MediaBrowser.Controller.Social;
 using MediaBrowser.Controller.Sorting;
+using MediaBrowser.Controller.Statistics;
 using MediaBrowser.Controller.Subtitles;
 using MediaBrowser.Controller.SyncPlay;
 using MediaBrowser.Controller.TV;
@@ -626,6 +628,7 @@ namespace Emby.Server.Implementations
 
             serviceCollection.AddSingleton<IFriends, Friends>();
             serviceCollection.AddSingleton<ISavedLists, SavedLists>();
+            serviceCollection.AddSingleton<IWatchStatistics, WatchStatistics>();
             serviceCollection.AddSingleton<MediaRequests>();
             serviceCollection.AddSingleton<IMediaRequests>(services => services.GetRequiredService<MediaRequests>());
             serviceCollection.AddSingleton<IConnectedApps, ConnectedAppsManager>();
