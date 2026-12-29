@@ -13,9 +13,11 @@ using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Session;
 using MediaBrowser.Controller.Social;
 using MediaBrowser.Controller.SyncPlay;
 using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.Session;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -39,6 +41,7 @@ public sealed class ReplacedItems : BackgroundService, IReplacedItems
     private readonly ILibraryManager _libraryManager;
     private readonly ISavedLists _lists;
     private readonly ISyncPlayManager _syncPlayManager;
+    private readonly ISessionManager _sessionManager;
     private readonly IDbContextFactory<JellyfinDbContext> _dbProvider;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<ReplacedItems> _logger;
@@ -49,6 +52,7 @@ public sealed class ReplacedItems : BackgroundService, IReplacedItems
     /// <param name="libraryManager">The library manager.</param>
     /// <param name="lists">The lists people saved.</param>
     /// <param name="syncPlayManager">The groups that are watching.</param>
+    /// <param name="sessionManager">The sessions, where the old one may be open.</param>
     /// <param name="dbProvider">The database context factory.</param>
     /// <param name="timeProvider">The clock.</param>
     /// <param name="logger">The logger.</param>
@@ -56,6 +60,7 @@ public sealed class ReplacedItems : BackgroundService, IReplacedItems
         ILibraryManager libraryManager,
         ISavedLists lists,
         ISyncPlayManager syncPlayManager,
+        ISessionManager sessionManager,
         IDbContextFactory<JellyfinDbContext> dbProvider,
         TimeProvider timeProvider,
         ILogger<ReplacedItems> logger)
@@ -63,6 +68,7 @@ public sealed class ReplacedItems : BackgroundService, IReplacedItems
         _libraryManager = libraryManager;
         _lists = lists;
         _syncPlayManager = syncPlayManager;
+        _sessionManager = sessionManager;
         _dbProvider = dbProvider;
         _timeProvider = timeProvider;
         _logger = logger;
@@ -268,5 +274,10 @@ public sealed class ReplacedItems : BackgroundService, IReplacedItems
 
             await context.SaveChangesAsync().ConfigureAwait(false);
         }
+
+        // The usual message about the library comes half a minute later. That is long for whoever is watching.
+        var people = _sessionManager.Sessions.Select(i => i.UserId).Where(i => !i.Equals(Guid.Empty)).Distinct().ToList();
+        var change = new LibraryUpdateInfo { ItemsRemoved = [oldId.ToString("N", CultureInfo.InvariantCulture)] };
+        await _sessionManager.SendMessageToUserSessions(people, SessionMessageType.LibraryChanged, change, CancellationToken.None).ConfigureAwait(false);
     }
 }

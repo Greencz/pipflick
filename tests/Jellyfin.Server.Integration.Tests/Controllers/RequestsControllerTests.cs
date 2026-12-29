@@ -27,6 +27,9 @@ public sealed class RequestsControllerTests : IClassFixture<JellyfinApplicationF
         { "GET", "Requests/Movie/19" },
         { "GET", "Requests/Settings" },
         { "GET", "Requests/Discover?kind=Movie" },
+        { "GET", "Requests/Qualities?kind=Movie&externalId=19" },
+        { "GET", $"Items/{Guid.NewGuid()}/Replacement" },
+        { "POST", "Requests/Quality" },
         { "POST", _request + "/Hidden?isHidden=true" },
         { "POST", $"Lists/{Guid.NewGuid()}/Wishes/Movie/19" },
         { "DELETE", $"Lists/{Guid.NewGuid()}/Wishes/Movie/19" },
@@ -80,6 +83,10 @@ public sealed class RequestsControllerTests : IClassFixture<JellyfinApplicationF
         Assert.Equal(HttpStatusCode.NotFound, (await friend.DeleteAsync(_request, token)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await friend.PostAsync(_request + "/Retry", null, token)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await friend.PostAsync(_request + "/Hidden?isHidden=true", null, token)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await friend.GetAsync($"Items/{Guid.NewGuid()}/Replacement", token)).StatusCode);
+        using var change = await friend.PostAsJsonAsync("Requests/Quality", new { Kind = "Movie", ExternalId = 19, Quality = "FullHd" }, token);
+        Assert.NotEqual(HttpStatusCode.OK, change.StatusCode);
+        Assert.True((int)change.StatusCode < 500);
         Assert.Equal(HttpStatusCode.NotFound, (await friend.DeleteAsync($"Lists/{Guid.NewGuid()}/Wishes/Movie/19", token)).StatusCode);
 
         Assert.Equal(HttpStatusCode.NoContent, (await owner.PostAsJsonAsync("Requests/Settings", new { NeedsApproval = true, KeepFreeGigabytes = 20 }, token)).StatusCode);

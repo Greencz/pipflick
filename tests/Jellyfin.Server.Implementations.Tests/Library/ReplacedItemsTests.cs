@@ -10,9 +10,11 @@ using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Session;
 using MediaBrowser.Controller.Social;
 using MediaBrowser.Controller.SyncPlay;
 using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.Session;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
@@ -29,6 +31,7 @@ public sealed class ReplacedItemsTests : SqliteDbTestFixture
     private readonly Mock<ILibraryManager> _library = new();
     private readonly Mock<ISavedLists> _lists = new();
     private readonly Mock<ISyncPlayManager> _groups = new();
+    private readonly Mock<ISessionManager> _sessions = new();
     private readonly List<BaseItem> _here = [];
     private readonly ReplacedItems _replaced;
 
@@ -36,7 +39,8 @@ public sealed class ReplacedItemsTests : SqliteDbTestFixture
     {
         _library.Setup(m => m.GetItemList(It.IsAny<InternalItemsQuery>())).Returns(() => _here.ToList());
         _library.Setup(m => m.GetItemById(It.IsAny<Guid>())).Returns((Guid id) => _here.FirstOrDefault(i => i.Id.Equals(id)));
-        _replaced = new ReplacedItems(_library.Object, _lists.Object, _groups.Object, CreateDbContextFactory(), TimeProvider.System, NullLogger<ReplacedItems>.Instance);
+        _sessions.Setup(m => m.Sessions).Returns([]);
+        _replaced = new ReplacedItems(_library.Object, _lists.Object, _groups.Object, _sessions.Object, CreateDbContextFactory(), TimeProvider.System, NullLogger<ReplacedItems>.Instance);
     }
 
     [Theory]
@@ -79,6 +83,7 @@ public sealed class ReplacedItemsTests : SqliteDbTestFixture
         Assert.Equal((false, null), _replaced.Find(better.Id));
         _groups.Verify(m => m.ReplaceItem(old.Id, better.Id), Times.Once);
         _lists.Verify(m => m.ReplaceItemAsync(old.Id, better.Id), Times.Once);
+        _sessions.Verify(m => m.SendMessageToUserSessions(It.IsAny<List<Guid>>(), SessionMessageType.LibraryChanged, It.Is<LibraryUpdateInfo>(i => i.ItemsRemoved.Single() == old.Id.ToString("N")), It.IsAny<System.Threading.CancellationToken>()), Times.Once);
         using var after = CreateDbContext();
         Assert.Equal(new[] { _anna.Id, _ben.Id }.Order(), after.HiddenTitles.Where(i => i.ItemId.Equals(better.Id)).Select(i => i.UserId).ToList().Order());
         Assert.Equal(2, after.HiddenTitles.Count());
