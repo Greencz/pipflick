@@ -30,6 +30,11 @@ public class WatchGroupDto
     public bool IsJoined { get; set; }
 
     /// <summary>
+    /// Gets or sets a value indicating whether the current user was invited a short time ago and has not joined yet.
+    /// </summary>
+    public bool IsNewInvitation { get; set; }
+
+    /// <summary>
     /// Gets or sets who invited the current user.
     /// </summary>
     public string? InvitedBy { get; set; }

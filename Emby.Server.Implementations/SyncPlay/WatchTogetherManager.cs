@@ -59,6 +59,11 @@ public partial class WatchTogetherManager : BackgroundService, IWatchTogetherMan
     private static readonly TimeSpan _keepLinksFor = TimeSpan.FromHours(1);
 
     /// <summary>
+    /// How long an invitation stands in front of somebody by itself. Later it waits in the list of groups.
+    /// </summary>
+    internal static readonly TimeSpan NewInvitationPeriod = TimeSpan.FromHours(3);
+
+    /// <summary>
     /// The longest running time that is believed.
     /// </summary>
     private static readonly long _longestLink = TimeSpan.FromHours(48).Ticks;
@@ -172,6 +177,13 @@ public partial class WatchTogetherManager : BackgroundService, IWatchTogetherMan
             {
                 group.Members.First(member => member.UserId.Equals(userId)).IsJoined = true;
                 group.DateLastActivity = DateTime.UtcNow;
+
+                // Asked once more, so it is a new invitation for those who never answered
+                foreach (var member in group.Members.Where(member => !member.IsJoined))
+                {
+                    member.InvitedBy = userId;
+                    member.DateAdded = Now;
+                }
             }
 
             await context.SaveChangesAsync().ConfigureAwait(false);
@@ -500,7 +512,7 @@ public partial class WatchTogetherManager : BackgroundService, IWatchTogetherMan
     private static Task<bool> IsJoinedAsync(JellyfinDbContext context, Guid userId, Guid groupId)
         => context.WatchGroupMembers.AnyAsync(member => member.GroupId.Equals(groupId) && member.UserId.Equals(userId) && member.IsJoined);
 
-    private static void AddMember(WatchGroup group, Guid userId, Guid? invitedBy)
+    private void AddMember(WatchGroup group, Guid userId, Guid? invitedBy)
     {
         var color = 0;
         while (group.Members.Any(member => member.Color == color))
@@ -515,7 +527,7 @@ public partial class WatchTogetherManager : BackgroundService, IWatchTogetherMan
             Color = color,
             IsJoined = invitedBy is null,
             InvitedBy = invitedBy,
-            DateAdded = DateTime.UtcNow
+            DateAdded = Now
         });
     }
 
@@ -705,6 +717,7 @@ public partial class WatchTogetherManager : BackgroundService, IWatchTogetherMan
             BehindMode = group.BehindMode,
             IsJoined = me is { IsJoined: true },
             HasInvitation = me is { IsJoined: true } && group.Invitations.Any(invitation => invitation.DateExpires > Now),
+            IsNewInvitation = me is { IsJoined: false } && me.DateAdded > Now - NewInvitationPeriod,
             InvitedBy = me?.InvitedBy is { } inviter ? GetName(inviter) : null,
             Plan = me is null ? null : ToPlanDto(group, userId),
             SuggestionCount = me is { IsJoined: true } ? group.Suggestions.Count(suggestion => ToDto(suggestion, userId) is not null) : 0,
