@@ -122,6 +122,24 @@ internal sealed class RequestLibrary
     }
 
     /// <summary>
+    /// Forgets the folder of something that arrived, so that the next file in there is not taken for an old one.
+    /// </summary>
+    /// <param name="item">What arrived.</param>
+    public void Forget(BaseItem item)
+    {
+        if (string.IsNullOrEmpty(item.Path))
+        {
+            return;
+        }
+
+        var name = Path.GetFileName(item.ContainingFolderPath);
+        foreach (var folder in _awaited.Keys.Where(i => string.Equals(GetName(i), name, StringComparison.Ordinal)))
+        {
+            Forget(folder);
+        }
+    }
+
+    /// <summary>
     /// The library notices new files by itself on most systems, but not on every network drive. So it is told.
     /// </summary>
     /// <param name="kind">Whether it is a film or a series.</param>
@@ -140,8 +158,7 @@ internal sealed class RequestLibrary
 
         _pointedOut[folder] = _timeProvider.GetUtcNow();
 
-        // In containers the same folder often has another address, only its name stays the same
-        var name = folder.TrimEnd('/', '\\').Split('/', '\\')[^1];
+        var name = GetName(folder);
         var type = kind == MediaRequestKind.Movie ? CollectionTypeOptions.movies : CollectionTypeOptions.tvshows;
         var path = _libraryManager.GetVirtualFolders()
             .Where(i => i.CollectionType is null || i.CollectionType == type || i.CollectionType == CollectionTypeOptions.mixed)
@@ -159,6 +176,9 @@ internal sealed class RequestLibrary
         ReadNow(path);
         _libraryMonitor.ReportFileSystemChanged(path);
     }
+
+    // In containers the same folder often has another address, only its name stays the same
+    private static string GetName(string folder) => folder.TrimEnd('/', '\\').Split('/', '\\')[^1];
 
     private void ReadNow(string path)
     {

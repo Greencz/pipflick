@@ -1149,6 +1149,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
             var arriving = waiting.Where(i => !i.IsReplacement).ToList();
             if (arriving.Count > 0)
             {
+                _library.Forget(item);
                 await ArriveAsync(arriving, item.Id).ConfigureAwait(false);
             }
 

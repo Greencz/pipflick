@@ -1002,9 +1002,16 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
         Assert.DoesNotContain(_apps.Commands, i => i["name"]!.ToString() == "MoviesSearch");
         Assert.Empty(_apps.Sent);
 
-        AddFilmToLibrary();
+        AddFilmToLibrary().Path = "/media/movies/Metropolis (1927)/Metropolis.mkv";
         await LookAgainAsync();
         Assert.Equal(MediaRequestState.Arrived, Assert.Single(await GetAsync(_anna)).State);
+
+        // Deleted and wanted again: the new file is not taken for the one from before
+        _library.Clear();
+        _clock.Advance(TimeSpan.FromMinutes(11));
+        await AskAsync(_anna);
+        await LookAgainAsync();
+        Assert.Equal(MediaRequestProblem.None, Assert.Single(await GetAsync(_anna)).Problem);
     }
 
     [Fact]
