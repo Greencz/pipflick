@@ -39,7 +39,8 @@ internal static class NotificationRules
         new(NotificationKind.List, true, false),
         new(NotificationKind.Chat, true, false),
         new(NotificationKind.AdminRequest, true, false),
-        new(NotificationKind.AdminDisk, true, true)
+        new(NotificationKind.AdminDisk, true, true),
+        new(NotificationKind.AdminApps, true, true)
     ];
 
     /// <summary>
@@ -47,7 +48,7 @@ internal static class NotificationRules
     /// </summary>
     /// <param name="kind">What it is about.</param>
     /// <returns><c>true</c> if so.</returns>
-    internal static bool IsForAdministrators(NotificationKind kind) => kind is NotificationKind.AdminRequest or NotificationKind.AdminDisk;
+    internal static bool IsForAdministrators(NotificationKind kind) => kind is NotificationKind.AdminRequest or NotificationKind.AdminDisk or NotificationKind.AdminApps;
 
     /// <summary>
     /// Fills in what a person never changed.

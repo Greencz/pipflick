@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using Jellyfin.Database.Implementations.Enums;
+using MediaBrowser.Model.ConnectedApps;
 
 namespace MediaBrowser.Controller.Notifications;
 
@@ -95,6 +96,13 @@ public static class NotificationTopics
     /// <param name="kind">Whether it is the one for films or for series.</param>
     /// <returns>The topic.</returns>
     public static string Disk(MediaRequestKind kind) => string.Create(CultureInfo.InvariantCulture, $"disk:{kind}");
+
+    /// <summary>
+    /// A connected app that does not work.
+    /// </summary>
+    /// <param name="app">The app.</param>
+    /// <returns>The topic.</returns>
+    public static string App(ConnectedAppKind app) => string.Create(CultureInfo.InvariantCulture, $"app:{app}");
 
     private static string Name(string what, Guid id) => string.Create(CultureInfo.InvariantCulture, $"{what}:{id:N}");
 

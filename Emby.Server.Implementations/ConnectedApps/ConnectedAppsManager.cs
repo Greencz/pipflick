@@ -4,13 +4,10 @@ using System.Globalization;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
-using System.Net.Http.Json;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using MediaBrowser.Common.Configuration;
-using MediaBrowser.Common.Net;
 using MediaBrowser.Controller.ConnectedApps;
 using MediaBrowser.Model.ConnectedApps;
 
@@ -23,13 +20,13 @@ public class ConnectedAppsManager : IConnectedApps
 {
     private static readonly TimeSpan _defaultTimeout = TimeSpan.FromSeconds(20);
 
-    private static readonly JsonSerializerOptions _jsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
-    };
+    /// <summary>
+    /// People look up the key in the settings and copy the address from there.
+    /// </summary>
+    private static readonly string[] _pagesOfTheApps = ["settings", "system", "login", "calendar", "activity", "wanted", "history", "add"];
 
     private readonly IConfigurationManager _configurationManager;
-    private readonly IHttpClientFactory _httpClientFactory;
+    private readonly ConnectedAppClient _client;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ConnectedAppsManager"/> class.
@@ -37,9 +34,14 @@ public class ConnectedAppsManager : IConnectedApps
     /// <param name="configurationManager">The configuration manager.</param>
     /// <param name="httpClientFactory">The http client factory.</param>
     public ConnectedAppsManager(IConfigurationManager configurationManager, IHttpClientFactory httpClientFactory)
+        : this(configurationManager, new ConnectedAppClient(httpClientFactory))
+    {
+    }
+
+    internal ConnectedAppsManager(IConfigurationManager configurationManager, ConnectedAppClient client)
     {
         _configurationManager = configurationManager;
-        _httpClientFactory = httpClientFactory;
+        _client = client;
     }
 
     /// <inheritdoc />
@@ -58,9 +60,14 @@ public class ConnectedAppsManager : IConnectedApps
             url = "http://" + url;
         }
 
-        return Uri.TryCreate(url, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
-            ? uri.GetLeftPart(UriPartial.Path).TrimEnd('/')
-            : string.Empty;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || !(uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) || uri.Host.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        // Without a name and password, which would be saved and shown like the rest of the address
+        var folders = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries).TakeWhile(i => !_pagesOfTheApps.Contains(i, StringComparer.OrdinalIgnoreCase));
+        return string.Join('/', folders.Prepend(uri.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped)));
     }
 
     /// <inheritdoc />
@@ -85,99 +92,73 @@ public class ConnectedAppsManager : IConnectedApps
     }
 
     /// <inheritdoc />
+    public string GetSavedKey(ConnectedAppKind kind, string url)
+    {
+        var saved = Options.Get(kind);
+        return Uri.TryCreate(NormalizeUrl(url), UriKind.Absolute, out var wanted)
+            && Uri.TryCreate(saved.Url, UriKind.Absolute, out var known)
+            && string.Equals(wanted.Host, known.Host, StringComparison.OrdinalIgnoreCase)
+                ? saved.ApiKey
+                : string.Empty;
+    }
+
+    /// <inheritdoc />
     public async Task<ConnectedAppCheck> CheckAsync(ConnectedAppKind kind, string url, string apiKey, CancellationToken cancellationToken)
     {
-        var app = new ConnectedAppOptions { Url = NormalizeUrl(url), ApiKey = apiKey?.Trim() ?? string.Empty };
-        if (app.Url.Length == 0 || app.ApiKey.Length == 0)
+        var address = NormalizeUrl(url);
+        if (address.Length == 0)
+        {
+            return new ConnectedAppCheck(string.IsNullOrWhiteSpace(url) ? ConnectedAppState.NotSet : ConnectedAppState.NoAddress);
+        }
+
+        if (string.IsNullOrWhiteSpace(apiKey))
         {
             return new ConnectedAppCheck(ConnectedAppState.NotSet);
         }
 
-        Task<JsonElement> Get(string path) => SendAsync<JsonElement>(app, HttpMethod.Get, path, null, TimeSpan.FromSeconds(10), cancellationToken);
+        var check = await new ConnectedAppProbe(_client).RunAsync(kind, address, apiKey.Trim(), cancellationToken).ConfigureAwait(false);
+        return kind == ConnectedAppKind.Bazarr && check.Problems.Count > 0
+            ? check with { Problems = check.Problems.Where(i => IsMissed(i)).ToList() }
+            : check;
 
-        try
+        // Who has no series does not need Bazarr to know Sonarr
+        bool IsMissed(ConnectedAppProblem problem) => problem switch
         {
-            if (kind == ConnectedAppKind.Bazarr)
-            {
-                var status = await Get("/api/system/status").ConfigureAwait(false);
-                return status.ValueKind == JsonValueKind.Object
-                    && status.TryGetProperty("data", out var data)
-                    && data.ValueKind == JsonValueKind.Object
-                    && data.TryGetProperty("bazarr_version", out var bazarrVersion)
-                    ? new ConnectedAppCheck(ConnectedAppState.Connected, bazarrVersion.ToString())
-                    : new ConnectedAppCheck(ConnectedAppState.WrongApp);
-            }
-
-            var system = await Get("/api/v3/system/status").ConfigureAwait(false);
-            if (system.ValueKind != JsonValueKind.Object
-                || !system.TryGetProperty("appName", out var name)
-                || !string.Equals(name.ToString(), kind.ToString(), StringComparison.OrdinalIgnoreCase))
-            {
-                return new ConnectedAppCheck(ConnectedAppState.WrongApp);
-            }
-
-            var profiles = await Get("/api/v3/qualityprofile").ConfigureAwait(false);
-            var folders = await Get("/api/v3/rootfolder").ConfigureAwait(false);
-            return new ConnectedAppCheck(
-                ConnectedAppState.Connected,
-                system.GetProperty("version").ToString(),
-                profiles.EnumerateArray().Select(i => new ConnectedAppProfile(i.GetProperty("id").GetInt32(), i.GetProperty("name").ToString())).ToList(),
-                folders.EnumerateArray().Select(i => i.GetProperty("path").ToString()).ToList());
-        }
-        catch (ConnectedAppException ex)
-        {
-            return new ConnectedAppCheck(ex.State);
-        }
-        catch (Exception ex) when (ex is KeyNotFoundException or InvalidOperationException or FormatException)
-        {
-            return new ConnectedAppCheck(ConnectedAppState.WrongApp);
-        }
+            ConnectedAppProblem.BazarrWithoutRadarr => IsSet(ConnectedAppKind.Radarr),
+            ConnectedAppProblem.BazarrWithoutSonarr => IsSet(ConnectedAppKind.Sonarr),
+            _ => true
+        };
     }
 
     /// <inheritdoc />
-    public Task<T?> SendAsync<T>(ConnectedAppKind kind, HttpMethod method, string path, object? body = null, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
-        => IsSet(kind)
-            ? SendAsync<T>(Options.Get(kind), method, path, body, timeout ?? _defaultTimeout, cancellationToken)
-            : throw new ConnectedAppException(ConnectedAppState.NotSet, string.Format(CultureInfo.InvariantCulture, "{0} is not connected", kind));
-
-    private async Task<T?> SendAsync<T>(ConnectedAppOptions app, HttpMethod method, string path, object? body, TimeSpan timeout, CancellationToken cancellationToken)
+    public async Task<T?> SendAsync<T>(ConnectedAppKind kind, HttpMethod method, string path, object? body = null, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
     {
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        limit.CancelAfter(timeout);
-        using var request = new HttpRequestMessage(method, app.Url + path);
-        request.Headers.TryAddWithoutValidation("X-Api-Key", app.ApiKey);
-        if (body is not null)
+        if (!IsSet(kind))
         {
-            request.Content = JsonContent.Create(body, options: _jsonOptions);
+            throw new ConnectedAppException(ConnectedAppState.NotSet, string.Format(CultureInfo.InvariantCulture, "{0} is not connected", kind));
+        }
+
+        var app = Options.Get(kind);
+        var reply = await _client.SendAsync(method, app.Url, path, app.ApiKey, body, timeout ?? _defaultTimeout, ConnectedAppClient.LargeAnswer, cancellationToken).ConfigureAwait(false);
+        if (reply.IsRefused)
+        {
+            throw new ConnectedAppException(ConnectedAppState.WrongKey, "The key was refused");
+        }
+
+        if (!reply.IsSuccess)
+        {
+            throw new ConnectedAppException(
+                reply.Code == HttpStatusCode.NotFound ? ConnectedAppState.WrongApp : ConnectedAppState.Error,
+                ReadError(reply.Text) ?? string.Format(CultureInfo.InvariantCulture, "{0} answered with {1}", kind, (int)reply.Code));
         }
 
         try
         {
-            // These are addresses in the home network, so without the client that races IPv4 and IPv6
-            var client = _httpClientFactory.CreateClient(NamedClient.DirectIp);
-            client.Timeout = Timeout.InfiniteTimeSpan;
-            using var response = await client.SendAsync(request, limit.Token).ConfigureAwait(false);
-            var text = await response.Content.ReadAsStringAsync(limit.Token).ConfigureAwait(false);
-            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-            {
-                throw new ConnectedAppException(ConnectedAppState.WrongKey, "The key was refused");
-            }
-
-            if (!response.IsSuccessStatusCode)
-            {
-                var state = response.StatusCode == HttpStatusCode.NotFound ? ConnectedAppState.WrongApp : ConnectedAppState.Error;
-                throw new ConnectedAppException(state, ReadError(text) ?? response.ReasonPhrase ?? "Error");
-            }
-
-            return string.IsNullOrWhiteSpace(text) ? default : JsonSerializer.Deserialize<T>(text, _jsonOptions);
+            return string.IsNullOrWhiteSpace(reply.Text) ? default : JsonSerializer.Deserialize<T>(reply.Text, ConnectedAppClient.Json);
         }
         catch (JsonException ex)
         {
             throw new ConnectedAppException(ConnectedAppState.WrongApp, "The answer makes no sense", ex);
-        }
-        catch (Exception ex) when (ex is HttpRequestException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
-        {
-            throw new ConnectedAppException(ConnectedAppState.Unreachable, "No answer", ex);
         }
     }
 

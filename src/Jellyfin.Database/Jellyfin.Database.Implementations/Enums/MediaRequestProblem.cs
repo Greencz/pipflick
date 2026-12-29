@@ -53,5 +53,10 @@ public enum MediaRequestProblem
     /// <summary>
     /// Somebody took it out of Radarr or Sonarr.
     /// </summary>
-    Removed = 9
+    Removed = 9,
+
+    /// <summary>
+    /// It was downloaded, but the library does not see it. The folders do not match.
+    /// </summary>
+    NotInLibrary = 10
 }

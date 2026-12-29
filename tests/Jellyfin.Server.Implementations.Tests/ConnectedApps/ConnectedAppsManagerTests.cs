@@ -18,6 +18,10 @@ public class ConnectedAppsManagerTests
     [InlineData("192.168.1.5:7878", "http://192.168.1.5:7878")]
     [InlineData(" http://nas:6767/ ", "http://nas:6767")]
     [InlineData("https://home.example/radarr/?x=1#top", "https://home.example/radarr")]
+    [InlineData("http://nas:7878/settings/general", "http://nas:7878")]
+    [InlineData("https://home.example/Sonarr/System/Status", "https://home.example/Sonarr")]
+    [InlineData("http://me:secret@nas:7878", "http://nas:7878")]
+    [InlineData("file:///etc/passwd", "")]
     [InlineData("ftp://nas", "")]
     [InlineData("not an address", "")]
     [InlineData("", "")]
@@ -57,6 +61,32 @@ public class ConnectedAppsManagerTests
         Assert.Equal([new ConnectedAppProfile(4, "HD-1080p")], result.QualityProfiles);
         Assert.Equal(["/films"], result.RootFolders);
     }
+
+    [Theory]
+    [InlineData("nas:7879", "the-key")]
+    [InlineData("https://NAS/radarr", "the-key")]
+    [InlineData("http://nas.example:7878", "")]
+    [InlineData("http://evil.example/?nas", "")]
+    [InlineData("http://nas@evil.example", "")]
+    [InlineData("", "")]
+    public void GetSavedKey_OnlyForTheSameComputer(string url, string expected)
+    {
+        var options = new ConnectedAppsOptions();
+        options.Radarr.Url = "http://nas:7878";
+        options.Radarr.ApiKey = "the-key";
+        var configuration = new Mock<IConfigurationManager>();
+        configuration.Setup(i => i.GetConfiguration(ConnectedAppsOptions.ConfigurationKey)).Returns(options);
+        var manager = new ConnectedAppsManager(configuration.Object, Mock.Of<IHttpClientFactory>());
+
+        Assert.Equal(expected, manager.GetSavedKey(ConnectedAppKind.Radarr, url));
+        Assert.Empty(manager.GetSavedKey(ConnectedAppKind.Sonarr, "http://nas:7878"));
+    }
+
+    [Theory]
+    [InlineData("ftp://nas", ConnectedAppState.NoAddress)]
+    [InlineData("  ", ConnectedAppState.NotSet)]
+    public async Task CheckAsync_NoAddress_AsksNobody(string url, ConnectedAppState expected)
+        => Assert.Equal(expected, (await Create(_ => throw new InvalidOperationException()).CheckAsync(ConnectedAppKind.Radarr, url, "key", CancellationToken.None)).State);
 
     private static ConnectedAppsManager Create(Func<string, (HttpStatusCode Code, string Body)> answer)
     {

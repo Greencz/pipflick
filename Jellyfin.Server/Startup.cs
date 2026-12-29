@@ -8,6 +8,7 @@ using System.Net.Mime;
 using System.Text;
 using Emby.Server.Implementations.EntryPoints;
 using Emby.Server.Implementations.Localization;
+using Emby.Server.Implementations.ConnectedApps;
 using Emby.Server.Implementations.Notifications;
 using Emby.Server.Implementations.Requests;
 using Emby.Server.Implementations.Session;
@@ -135,6 +136,23 @@ namespace Jellyfin.Server
                 .ConfigurePrimaryHttpMessageHandler(_ => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })
                 .RemoveAllLoggers();
 
+            // Every request carries a key, so nothing is logged and the caller decides which redirects are followed
+            services.AddHttpClient(NamedClient.ConnectedApps, c =>
+                {
+                    c.DefaultRequestHeaders.UserAgent.Add(productHeader);
+                    c.DefaultRequestHeaders.Accept.Add(acceptJsonHeader);
+                    c.DefaultRequestHeaders.Accept.Add(acceptAnyHeader);
+                })
+                .ConfigurePrimaryHttpMessageHandler(_ => new SocketsHttpHandler
+                {
+                    AutomaticDecompression = DecompressionMethods.All,
+                    RequestHeaderEncodingSelector = (_, _) => Encoding.UTF8,
+                    AllowAutoRedirect = false,
+                    UseCookies = false,
+                    SslOptions = ConnectedAppCertificates.Options
+                })
+                .RemoveAllLoggers();
+
             services.AddHealthChecks()
                 .AddCheck<DbContextFactoryHealthCheck<JellyfinDbContext>>(nameof(JellyfinDbContext));
 
@@ -176,6 +194,7 @@ namespace Jellyfin.Server
             services.AddHostedService(provider => provider.GetRequiredService<NotificationCenter>());
             services.AddHostedService<GroupStartWatcher>();
             services.AddHostedService<NewEpisodeWatcher>();
+            services.AddHostedService<ConnectedAppsWatcher>();
         }
 
         /// <summary>

@@ -67,6 +67,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
     /// <param name="eventManager">Is told all news.</param>
     /// <param name="libraryManager">The library.</param>
     /// <param name="libraryMonitor">Is told about new folders.</param>
+    /// <param name="timeProvider">The clock.</param>
     /// <param name="logger">The logger.</param>
     public MediaRequests(
         IDbContextFactory<JellyfinDbContext> dbProvider,
@@ -80,6 +81,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
         IEventManager eventManager,
         ILibraryManager libraryManager,
         ILibraryMonitor libraryMonitor,
+        TimeProvider timeProvider,
         ILogger<MediaRequests> logger)
     {
         _dbProvider = dbProvider;
@@ -92,7 +94,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
         _eventManager = eventManager;
         _logger = logger;
         _downloader = new MediaDownloader(apps);
-        _library = new RequestLibrary(libraryManager, libraryMonitor, logger);
+        _library = new RequestLibrary(libraryManager, libraryMonitor, timeProvider, logger);
     }
 
     private bool IsAvailable => _downloader.IsSet(MediaRequestKind.Movie) || _downloader.IsSet(MediaRequestKind.Series);
@@ -511,7 +513,15 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
             // What to do depends on what is wrong right now
             _downloader.Forget();
             var status = await _downloader.GetStatusAsync(request.Kind, media, seasons, download?.DateSearched ?? DateTime.MinValue, cancellationToken).ConfigureAwait(false);
-            await _downloader.RetryAsync(request.Kind, media, seasons, status.Problem, cancellationToken).ConfigureAwait(false);
+            var problem = AddFolderProblem(status, media).Problem;
+            if (problem == MediaRequestProblem.NotInLibrary)
+            {
+                // The folders may be right by now. Nothing has to be downloaded for that
+                _library.Forget(media.Folder);
+                _library.PointOut(request.Kind, media.Folder);
+            }
+
+            await _downloader.RetryAsync(request.Kind, media, seasons, problem, cancellationToken).ConfigureAwait(false);
         }
 
         _titles.TryRemove((request.Kind, request.ExternalId), out _);
@@ -977,6 +987,11 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
                 if (files > here)
                 {
                     _library.PointOut(kind, title.Known.Folder);
+                    status = AddFolderProblem(status, title.Known);
+                }
+                else
+                {
+                    _library.Forget(title.Known.Folder);
                 }
 
                 // While more of it is coming in there is no need to report every single episode
@@ -994,6 +1009,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
             else if (title.Known?.HasFile == true)
             {
                 _library.PointOut(kind, title.Known.Folder);
+                status = AddFolderProblem(status, title.Known);
             }
 
             await LookForProblemsAsync(request, status).ConfigureAwait(false);
@@ -1005,6 +1021,14 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
         }
     }
 
+    /// <summary>
+    /// What was downloaded a while ago and still is not in the library lies in a folder this server does not look at.
+    /// </summary>
+    private MediaStatus AddFolderProblem(MediaStatus status, KnownMedia known)
+        => status is { Problem: MediaRequestProblem.None, Step: MediaRequestStep.Importing or MediaRequestStep.NotOutYet } && _library.IsLate(known.Folder)
+            ? status with { Problem = MediaRequestProblem.NotInLibrary }
+            : status;
+
     private async Task LookForProblemsAsync(MediaRequest request, MediaStatus status)
     {
         if (status.Problem == request.Problem)
@@ -1013,7 +1037,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
         }
 
         // Other problems come and go by themselves, so they are only shown
-        var isWorthTelling = status.Problem is MediaRequestProblem.NothingFound or MediaRequestProblem.NoSpace or MediaRequestProblem.DownloadFailed or MediaRequestProblem.ImportFailed or MediaRequestProblem.Removed;
+        var isWorthTelling = status.Problem is MediaRequestProblem.NothingFound or MediaRequestProblem.NoSpace or MediaRequestProblem.DownloadFailed or MediaRequestProblem.ImportFailed or MediaRequestProblem.Removed or MediaRequestProblem.NotInLibrary;
         if (!isWorthTelling && (status.Problem != MediaRequestProblem.None || status.Step == MediaRequestStep.Searching))
         {
             return;
@@ -1080,11 +1104,11 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
                 var status = await _downloader.GetStatusAsync(request.Kind, title.Known, SeasonNumbers.Parse(request.SeasonNumbers), searched ?? request.DateApproved!.Value, cancellationToken).ConfigureAwait(false);
                 if (request.Kind == MediaRequestKind.Movie)
                 {
-                    return (status, null, null, null);
+                    return (AddFolderProblem(status, title.Known), null, null, null);
                 }
 
-                var (here, wanted, _) = title.Count(request);
-                return (status, here, wanted, item?.Id);
+                var (here, wanted, files) = title.Count(request);
+                return (files > here ? AddFolderProblem(status, title.Known) : status, here, wanted, item?.Id);
             }
             catch (ConnectedAppException ex)
             {

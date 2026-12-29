@@ -48,5 +48,10 @@ public enum NotificationKind
     /// <summary>
     /// When a group meets to watch something.
     /// </summary>
-    Plan = 8
+    Plan = 8,
+
+    /// <summary>
+    /// A connected app stopped working. Only for administrators.
+    /// </summary>
+    AdminApps = 9
 }

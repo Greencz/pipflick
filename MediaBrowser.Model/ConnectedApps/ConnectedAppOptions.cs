@@ -24,4 +24,9 @@ public class ConnectedAppOptions
     /// Gets or sets the folder new films or series go to.
     /// </summary>
     public string? RootFolder { get; set; }
+
+    /// <summary>
+    /// Gets or sets the id of the language profile films and series without one get. Only for Bazarr.
+    /// </summary>
+    public int? LanguageProfileId { get; set; }
 }

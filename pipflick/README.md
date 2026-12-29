@@ -20,7 +20,27 @@ Needed: about 3 GB free for the image, and as much again as Jellyfin's settings 
    - The folders with films and series with **exactly the same paths inside the container** as Jellyfin has. Otherwise it takes them for new files and forgets what you watched.
    - `/dev/dri` as a device, for converting video on the graphics part of the processor
 5. **Open `http://<address of the NAS>:8097`** and sign in as before. The first start takes longer, because the database is brought up to date.
-6. **Connect Radarr, Sonarr and Bazarr** in Dashboard, Connected apps. Their keys are in the settings of each app under General.
+6. **Connect Radarr, Sonarr and Bazarr**, if you use them. Open Dashboard, **Radarr, Sonarr and Bazarr**, and press **Set up step by step**. On a completely new server the last page of the first setup leads there too. It goes one thing at a time, every app can be skipped, and it can be left and continued later:
+   - **Address and key.** The address is the one you open the app with, for example `http://192.168.1.10:7878`. Not `localhost`: inside its container that is PipFlick itself. The key is in each app under Settings, General, Security. PipFlick tries both at once and says what is wrong and what to do.
+   - **Folders.** Radarr and Sonarr put files into their folder, and PipFlick has to look into the same one. PipFlick compares both sides, the names and sizes of files, and says how sure it is. If they differ, see below.
+   - **Quality and languages.** Something sensible is chosen already. New things are only downloaded while enough room stays free: 50 GB, unless you change it under Requests.
+   - **What works and what does not**, all on one page. The same page is there later, and administrators get one message when an app has not worked for a quarter of an hour.
+   - **Try it with one title**, only if you want: choose a film or a series and watch it arrive. Nothing is downloaded before you press the button.
+
+   Connections made with an older version stay as they were.
+
+### When the folders do not match
+
+Every container only sees the folders it was given, under the address on its own side. If PipFlick finds the same files under another address, nothing has to be changed. If it cannot find them:
+
+1. On the Docker page of Unraid click Radarr, then **Edit**. Find the line with your films and note both sides: the **Host Path**, for example `/mnt/user/media`, and the **Container Path**, for example `/media`.
+2. Click PipFlick, then **Edit**, **Add another Path**. Enter the same Host Path and the same Container Path, then **Apply**. Leave the other lines as they are.
+3. In PipFlick open Dashboard, Libraries, and add the folder with films to a library for films, for example `/media/movies`.
+4. Do the same for Sonarr with series.
+5. Bazarr needs the folders of both, with the same Container Path, and has to be allowed to write there.
+6. Open the setup again and press **Check again**.
+
+With Docker Compose the line under `volumes:` is the same in all of them, for example `- /mnt/user/media:/media`.
 
 Try it for a few days. What you watch in one is not known to the other.
 

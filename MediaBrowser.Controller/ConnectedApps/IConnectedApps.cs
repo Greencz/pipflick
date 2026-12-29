@@ -30,6 +30,14 @@ public interface IConnectedApps
     void Save(ConnectedAppsOptions options);
 
     /// <summary>
+    /// Gets the saved key for an address. It is only handed to the computer it was saved for.
+    /// </summary>
+    /// <param name="kind">The app.</param>
+    /// <param name="url">Where it would be sent.</param>
+    /// <returns>The key, empty when there is none for this address.</returns>
+    string GetSavedKey(ConnectedAppKind kind, string url);
+
+    /// <summary>
     /// Tries an app without saving anything.
     /// </summary>
     /// <param name="kind">The app that should answer.</param>

@@ -28,6 +28,11 @@ public class ConnectedAppsOptions
     public ConnectedAppOptions Bazarr { get; set; } = new();
 
     /// <summary>
+    /// Gets or sets where somebody left the guided setup, so that it goes on there on every device.
+    /// </summary>
+    public ConnectedAppsSetupStep SetupStep { get; set; }
+
+    /// <summary>
     /// Gets the options of one app.
     /// </summary>
     /// <param name="kind">The app.</param>

@@ -124,5 +124,10 @@ public enum NotificationEvent
     /// <summary>
     /// Somebody does not come.
     /// </summary>
-    PlanDeclined = 23
+    PlanDeclined = 23,
+
+    /// <summary>
+    /// A connected app that worked does not answer any more.
+    /// </summary>
+    AppStopped = 24
 }

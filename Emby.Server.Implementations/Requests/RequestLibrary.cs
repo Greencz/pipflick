@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -22,13 +23,19 @@ internal sealed class RequestLibrary
 {
     private static readonly TimeSpan _pointOutEvery = TimeSpan.FromMinutes(15);
 
+    // Looking through a big library can take a few minutes
+    private static readonly TimeSpan _isLateAfter = TimeSpan.FromMinutes(10);
+
     private readonly ILibraryManager _libraryManager;
     private readonly ILibraryMonitor _libraryMonitor;
+    private readonly TimeProvider _timeProvider;
     private readonly ILogger _logger;
-    private readonly Dictionary<string, DateTime> _pointedOut = [];
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _pointedOut = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _awaited = new(StringComparer.Ordinal);
 
-    public RequestLibrary(ILibraryManager libraryManager, ILibraryMonitor libraryMonitor, ILogger logger)
+    public RequestLibrary(ILibraryManager libraryManager, ILibraryMonitor libraryMonitor, TimeProvider timeProvider, ILogger logger)
     {
+        _timeProvider = timeProvider;
         _libraryManager = libraryManager;
         _libraryMonitor = libraryMonitor;
         _logger = logger;
@@ -89,18 +96,43 @@ internal sealed class RequestLibrary
             .ToHashSet();
 
     /// <summary>
+    /// Whether files are there for so long that the library should have them.
+    /// </summary>
+    /// <param name="folder">The folder as Radarr or Sonarr sees it.</param>
+    /// <returns>Whether something is wrong.</returns>
+    public bool IsLate(string? folder) => folder is not null && _awaited.TryGetValue(folder, out var since) && _timeProvider.GetUtcNow() - since > _isLateAfter;
+
+    /// <summary>
+    /// Gives a folder another chance, or forgets it because everything arrived.
+    /// </summary>
+    /// <param name="folder">The folder as Radarr or Sonarr sees it.</param>
+    public void Forget(string? folder)
+    {
+        if (folder is not null)
+        {
+            _awaited.TryRemove(folder, out _);
+            _pointedOut.TryRemove(folder, out _);
+        }
+    }
+
+    /// <summary>
     /// The library notices new files by itself on most systems, but not on every network drive. So it is told.
     /// </summary>
     /// <param name="kind">Whether it is a film or a series.</param>
     /// <param name="folder">The folder as Radarr or Sonarr sees it.</param>
     public void PointOut(MediaRequestKind kind, string? folder)
     {
-        if (string.IsNullOrEmpty(folder) || (_pointedOut.TryGetValue(folder, out var last) && DateTime.UtcNow - last < _pointOutEvery))
+        if (!string.IsNullOrEmpty(folder))
+        {
+            _awaited.TryAdd(folder, _timeProvider.GetUtcNow());
+        }
+
+        if (string.IsNullOrEmpty(folder) || (_pointedOut.TryGetValue(folder, out var last) && _timeProvider.GetUtcNow() - last < _pointOutEvery))
         {
             return;
         }
 
-        _pointedOut[folder] = DateTime.UtcNow;
+        _pointedOut[folder] = _timeProvider.GetUtcNow();
 
         // In containers the same folder often has another address, only its name stays the same
         var name = folder.TrimEnd('/', '\\').Split('/', '\\')[^1];

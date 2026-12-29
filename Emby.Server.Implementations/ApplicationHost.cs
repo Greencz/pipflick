@@ -643,6 +643,7 @@ namespace Emby.Server.Implementations
             serviceCollection.AddSingleton<MediaRequests>();
             serviceCollection.AddSingleton<IMediaRequests>(services => services.GetRequiredService<MediaRequests>());
             serviceCollection.AddSingleton<IConnectedApps, ConnectedAppsManager>();
+            serviceCollection.AddSingleton<IConnectedAppsHealth, ConnectedAppsHealth>();
             serviceCollection.AddSingleton<ISubtitleFinder, BazarrSubtitleFinder>();
             serviceCollection.AddSingleton<ISubtitleTimings, SubtitleTimings>();
             serviceCollection.AddSingleton<ISubtitleFits, SubtitleFits>();

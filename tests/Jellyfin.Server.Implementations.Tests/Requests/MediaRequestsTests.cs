@@ -13,6 +13,7 @@ using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Server.Implementations.Tests.Item;
+using Jellyfin.Server.Implementations.Tests.Notifications;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.ConnectedApps;
 using MediaBrowser.Controller.Entities;
@@ -45,6 +46,8 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
     private readonly Mock<IMediaCatalog> _catalog = new();
     private readonly Mock<ISavedLists> _lists = new();
     private readonly FakeApps _apps = new();
+    private readonly Mock<ILibraryMonitor> _monitor = new();
+    private readonly Clock _clock = new();
     private readonly MediaRequests _requests;
     private MediaRequestsOptions _options = new();
 
@@ -85,7 +88,8 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
             Mock.Of<ISessionManager>(),
             events.Object,
             library.Object,
-            Mock.Of<ILibraryMonitor>(),
+            _monitor.Object,
+            _clock,
             NullLogger<MediaRequests>.Instance);
     }
 
@@ -752,6 +756,39 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
         SetSearched(DateTime.UtcNow.AddHours(-1));
         await _requests.RetryAsync(_anna.Id, id, CancellationToken.None);
         Assert.Single(_apps.Movies);
+    }
+
+    [Fact]
+    public async Task DownloadedIntoAnotherFolder_IsToldAfterAWhile_AndNothingIsDownloadedAgain()
+    {
+        await AskAsync(_anna);
+        await _requests.LookAsync(CancellationToken.None);
+        _news.Clear();
+        _apps.Sent.Clear();
+        SetSearched(DateTime.UtcNow.AddHours(-1));
+        _apps.Movies[0]["hasFile"] = true;
+        _apps.Movies[0]["path"] = "/films/Metropolis (1927)";
+        await LookAgainAsync();
+        Assert.Empty(_news);
+        Assert.Equal(MediaRequestProblem.None, Assert.Single(await GetAsync(_anna)).Problem);
+
+        // Looking through the library can take a while, but not that long
+        _clock.Advance(TimeSpan.FromMinutes(11));
+        await LookAgainAsync();
+        await LookAgainAsync();
+        Assert.Equal([MediaRequestProblem.NotInLibrary, MediaRequestProblem.NotInLibrary], _news.Select(i => i.Problem));
+        var request = Assert.Single(await GetAsync(_anna));
+        Assert.Equal(MediaRequestProblem.NotInLibrary, request.Problem);
+
+        // Trying again gives the folder another chance and searches for nothing
+        Assert.Equal(MediaAskOutcome.OnItsWay, await _requests.RetryAsync(_anna.Id, request.Id, CancellationToken.None));
+        Assert.Equal(MediaRequestProblem.None, Assert.Single(await GetAsync(_anna)).Problem);
+        Assert.DoesNotContain(_apps.Commands, i => i["name"]!.ToString() == "MoviesSearch");
+        Assert.Empty(_apps.Sent);
+
+        AddFilmToLibrary();
+        await LookAgainAsync();
+        Assert.Equal(MediaRequestState.Arrived, Assert.Single(await GetAsync(_anna)).State);
     }
 
     [Fact]

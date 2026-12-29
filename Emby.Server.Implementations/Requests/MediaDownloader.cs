@@ -208,7 +208,7 @@ internal sealed class MediaDownloader
     {
         var app = AppFor(kind);
         _activity.TryRemove(kind, out _);
-        if (problem is MediaRequestProblem.ImportFailed or MediaRequestProblem.NoSpace or MediaRequestProblem.Paused or MediaRequestProblem.DownloaderNotAnswering)
+        if (problem is MediaRequestProblem.NotInLibrary or MediaRequestProblem.ImportFailed or MediaRequestProblem.NoSpace or MediaRequestProblem.Paused or MediaRequestProblem.DownloaderNotAnswering)
         {
             // The download itself is fine, so it only has to be looked at again
             await CommandAsync(app, new JsonObject { ["name"] = "RefreshMonitoredDownloads" }, cancellationToken).ConfigureAwait(false);

@@ -73,6 +73,18 @@ public sealed class BazarrSubtitleFinderTests : IDisposable
         Assert.Contains("POST /api/movies?radarrid=7&profileid=3", _apps.Asked);
     }
 
+    [Theory]
+    [InlineData(5, 5)]
+    [InlineData(9, 3)]
+    public async Task Search_FilmWithoutLanguages_GetsTheChosenOnes_IfTheyStillExist(int chosen, int expected)
+    {
+        _apps.Options.Bazarr.LanguageProfileId = chosen;
+        _apps.Answers["GET /api/system/languages/profiles"] = "[{\"profileId\":3,\"name\":\"a\"},{\"profileId\":5,\"name\":\"b\"}]";
+        _apps.Answers["GET /api/movies?start=0&length=-1"] = "{\"data\":[{\"radarrId\":7,\"path\":\"Charade (1963).mkv\"},{\"radarrId\":8,\"path\":\"a.mkv\",\"profileId\":3}]}";
+        await Search();
+        Assert.Contains("POST /api/movies?radarrid=7&profileid=" + expected, _apps.Asked);
+    }
+
     [Fact]
     public async Task Search_NothingSetUp_SaysWhatIsMissing()
     {
@@ -141,6 +153,8 @@ public sealed class BazarrSubtitleFinderTests : IDisposable
         public bool IsSet(ConnectedAppKind kind) => IsConnected;
 
         public void Save(ConnectedAppsOptions options) => throw new NotSupportedException();
+
+        public string GetSavedKey(ConnectedAppKind kind, string url) => throw new NotSupportedException();
 
         public Task<ConnectedAppCheck> CheckAsync(ConnectedAppKind kind, string url, string apiKey, CancellationToken cancellationToken) => throw new NotSupportedException();
 

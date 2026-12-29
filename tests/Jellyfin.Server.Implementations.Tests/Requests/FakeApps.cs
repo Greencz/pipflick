@@ -60,6 +60,8 @@ public sealed partial class FakeApps : IConnectedApps
 
     public void Save(ConnectedAppsOptions options) => throw new NotSupportedException();
 
+    public string GetSavedKey(ConnectedAppKind kind, string url) => throw new NotSupportedException();
+
     public Task<ConnectedAppCheck> CheckAsync(ConnectedAppKind kind, string url, string apiKey, CancellationToken cancellationToken) => throw new NotSupportedException();
 
     public Task<T?> SendAsync<T>(ConnectedAppKind kind, HttpMethod method, string path, object? body = null, TimeSpan? timeout = null, CancellationToken cancellationToken = default)

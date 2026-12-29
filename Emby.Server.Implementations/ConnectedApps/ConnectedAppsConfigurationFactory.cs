@@ -17,6 +17,11 @@ public class ConnectedAppsConfigurationFactory : IConfigurationFactory
             {
                 Key = ConnectedAppsOptions.ConfigurationKey,
                 ConfigurationType = typeof(ConnectedAppsOptions)
+            },
+            new ConfigurationStore
+            {
+                Key = ConnectedAppsWatchOptions.ConfigurationKey,
+                ConfigurationType = typeof(ConnectedAppsWatchOptions)
             }
         ];
 }

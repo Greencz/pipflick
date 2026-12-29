@@ -257,7 +257,7 @@ public class BazarrSubtitleFinder : ISubtitleFinder
     }
 
     /// <summary>
-    /// Bazarr finds nothing for a film without a language profile, so give it the one most others have.
+    /// Bazarr finds nothing for a film without a language profile, so give it the chosen one, or the one most others have.
     /// </summary>
     private async Task EnsureLanguagesAsync(int? current, IEnumerable<int?> others, string path)
     {
@@ -266,12 +266,17 @@ public class BazarrSubtitleFinder : ISubtitleFinder
             return;
         }
 
-        var profile = others.Where(i => i is not null).GroupBy(i => i!.Value).OrderByDescending(i => i.Count()).Select(i => (int?)i.Key).FirstOrDefault()
-            ?? (await AskAsync<List<BazarrModels.Profile>>("/api/system/languages/profiles").ConfigureAwait(false))?.FirstOrDefault()?.ProfileId
+        var chosen = _connectedApps.Options.Bazarr.LanguageProfileId;
+        var profile = (chosen is null ? null : (await GetProfilesAsync().ConfigureAwait(false)).Find(i => i.ProfileId == chosen)?.ProfileId)
+            ?? others.Where(i => i is not null).GroupBy(i => i!.Value).OrderByDescending(i => i.Count()).Select(i => (int?)i.Key).FirstOrDefault()
+            ?? (await GetProfilesAsync().ConfigureAwait(false)).FirstOrDefault()?.ProfileId
             ?? throw new SearchStoppedException(SubtitleSearchState.NoLanguages);
 
         await _connectedApps.SendAsync<object>(ConnectedAppKind.Bazarr, HttpMethod.Post, path + "&profileid=" + Text(profile)).ConfigureAwait(false);
     }
+
+    private async Task<List<BazarrModels.Profile>> GetProfilesAsync()
+        => await AskAsync<List<BazarrModels.Profile>>("/api/system/languages/profiles").ConfigureAwait(false) ?? [];
 
     private async Task<string?> WaitForJobAsync(int lastJob, CancellationToken cancellationToken)
     {

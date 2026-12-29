@@ -24,6 +24,11 @@ public class ConnectedAppsDto
     public ConnectedAppDto Bazarr { get; set; } = new();
 
     /// <summary>
+    /// Gets or sets where the guided setup was left. It is changed on its own, so it is ignored when apps are saved.
+    /// </summary>
+    public ConnectedAppsSetupStep SetupStep { get; set; }
+
+    /// <summary>
     /// Gets one app.
     /// </summary>
     /// <param name="kind">Which one.</param>

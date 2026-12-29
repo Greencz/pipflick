@@ -24,5 +24,10 @@ namespace MediaBrowser.Common.Net
         /// Non happy eyeballs implementation.
         /// </summary>
         public const string DirectIp = nameof(DirectIp);
+
+        /// <summary>
+        /// For the apps in the home network whose address an administrator typed. It follows nothing by itself and logs nothing.
+        /// </summary>
+        public const string ConnectedApps = nameof(ConnectedApps);
     }
 }
