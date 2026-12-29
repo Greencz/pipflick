@@ -42,6 +42,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
     private static readonly TimeSpan _maxAge = TimeSpan.FromSeconds(8);
     private static readonly TimeSpan _retryEvery = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan _keepOthers = TimeSpan.FromHours(3);
+    private static readonly TimeSpan _saySubtitlesAgain = TimeSpan.FromMinutes(2);
 
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly SemaphoreSlim _lookNow = new(0);
@@ -60,7 +61,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
     private readonly MediaDownloader _downloader;
     private readonly RequestLibrary _library;
     private readonly ISubtitleFinder _subtitles;
-    private readonly ConcurrentDictionary<(MediaRequestKind Kind, int ExternalId), string> _subtitlesAsked = new();
+    private readonly ConcurrentDictionary<(MediaRequestKind Kind, int ExternalId), (string Languages, int Times, DateTimeOffset Date)> _subtitlesAsked = new();
     private volatile bool _isNearlyHere;
     private readonly TimeProvider _timeProvider;
 
@@ -652,6 +653,9 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
             }
 
             request = new MediaRequest { Id = Guid.NewGuid(), UserId = userId, Kind = kind, ExternalId = externalId, Title = media.Title, Year = media.Year, PosterUrl = media.PosterUrl, DateAsked = DateTime.UtcNow, ItemId = item.Id, IsReplacement = true };
+
+            // The subtitles here belong to the old file, so the same languages are looked for again
+            request.SubtitleLanguages = JoinLanguages([.. mine.SelectMany(i => SplitLanguages(i.SubtitleLanguages)), .. RequestLibrary.GetAddedSubtitles(item), .. GetUsualLanguages(userId)]);
         }
 
         if (request is null)
@@ -792,19 +796,30 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
     {
         // Bazarr hears of new files with a delay, so this is tried for a while
         var since = DateTime.UtcNow - _keepOthers;
-        var recent = await ReadAsync(all => all.Where(i => i.SubtitleLanguages != null && i.SubtitleLanguages != string.Empty && i.DateApproved != null && (i.DateArrived == null || i.DateArrived > since))).ConfigureAwait(false);
-        foreach (var title in recent.Where(i => i.Kind == MediaRequestKind.Series || i.DateArrived is not null).GroupBy(i => (i.Kind, i.ExternalId)))
+        var all = await ReadAsync(requests => requests.Where(i => i.SubtitleLanguages != null && i.SubtitleLanguages != string.Empty && i.DateApproved != null)).ConfigureAwait(false);
+        foreach (var title in all.GroupBy(i => (i.Kind, i.ExternalId)))
         {
+            // A series comes little by little
+            if (!title.Any(i => i.DateArrived > since || (i.Kind == MediaRequestKind.Series && i.DateArrived is null)))
+            {
+                continue;
+            }
+
             var languages = title.SelectMany(i => SplitLanguages(i.SubtitleLanguages)).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToList();
             var text = string.Join(',', languages);
-            if (_subtitlesAsked.GetValueOrDefault(title.Key) == text || _library.Find(title.Key.Kind, title.Key.ExternalId) is null)
+            var last = _subtitlesAsked.GetValueOrDefault(title.Key);
+            var isSaid = last.Languages == text;
+
+            // When a file is replaced Bazarr forgets the film for a moment, and its languages with it
+            var isEnough = last.Times >= (title.Any(i => i.IsReplacement) ? 2 : 1) || _timeProvider.GetUtcNow() - last.Date < _saySubtitlesAgain;
+            if ((isSaid && isEnough) || _library.Find(title.Key.Kind, title.Key.ExternalId) is null)
             {
                 continue;
             }
 
             if (await _subtitles.AddLanguagesAsync(title.Key.Kind, title.Key.ExternalId, languages, cancellationToken).ConfigureAwait(false))
             {
-                _subtitlesAsked[title.Key] = text;
+                _subtitlesAsked[title.Key] = (text, isSaid ? last.Times + 1 : 1, _timeProvider.GetUtcNow());
             }
         }
     }
@@ -1438,6 +1453,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
             }).ConfigureAwait(false);
         }
 
+        _subtitlesAsked.TryRemove((arrived[0].Kind, arrived[0].ExternalId), out _);
         await TellAsync(MediaRequestNews.Here, arrived[0], arrived.Select(i => i.UserId), itemId: itemId).ConfigureAwait(false);
         await RefreshAsync(GetAdministrators()).ConfigureAwait(false);
     }

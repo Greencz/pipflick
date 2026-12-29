@@ -900,6 +900,20 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
         await _requests.AddSubtitlesAsync(CancellationToken.None);
         await _requests.AddSubtitlesAsync(CancellationToken.None);
         Assert.Equal(["cs,en,es", "cs,en,es"], looked);
+
+        // The better file needs its own, and Bazarr is told twice, because it forgets the film meanwhile
+        looked.Clear();
+        SetFile(720);
+        await ChangeAsync(_ben, MediaQuality.FullHd);
+        SetFile(1080);
+        await LookAgainAsync();
+        for (var i = 0; i < 4; i++)
+        {
+            await _requests.AddSubtitlesAsync(CancellationToken.None);
+            _clock.Advance(TimeSpan.FromMinutes(3));
+        }
+
+        Assert.Equal(["cs,en,es", "cs,en,es"], looked);
     }
 
     [Fact]

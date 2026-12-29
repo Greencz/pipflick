@@ -41,6 +41,12 @@ internal sealed class RequestLibrary
         _logger = logger;
     }
 
+    // Gets the languages of the subtitles somebody added to a film, which are not in the film itself.
+    public static IReadOnlyList<string> GetAddedSubtitles(BaseItem item)
+        => item is Video && BaseItem.MediaSourceManager is { } sources
+            ? sources.GetMediaStreams(item.Id).Where(i => i is { Type: MediaStreamType.Subtitle, IsExternal: true } && !string.IsNullOrEmpty(i.Language)).Select(i => i.Language).ToList()
+            : [];
+
     public bool CanSee(Guid itemId, Guid userId) => _libraryManager.GetItemById<BaseItem>(itemId, userId) is not null;
 
     public BaseItem? Find(MediaRequestKind kind, int externalId) => Find([FoundMedia.Of(kind, externalId)]).Values.FirstOrDefault();
