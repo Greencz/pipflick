@@ -24,9 +24,9 @@ public sealed class WatchInvitationTests : IClassFixture<JellyfinApplicationFact
         var token = TestContext.Current.CancellationToken;
         var owner = _factory.CreateClient();
         owner.DefaultRequestHeaders.AddAuthHeader(_accessToken ??= await AuthHelper.CompleteStartupAsync(owner));
-        var guest = await SignInAsync(owner, "guest", "69431", "CreateAndJoinGroups");
-        var outsider = await SignInAsync(owner, "outsider", "69432", "CreateAndJoinGroups");
-        var excluded = await SignInAsync(owner, "excluded", "69433", "None");
+        var guest = await SignInAsync(_factory, owner, "guest", "69431", "CreateAndJoinGroups");
+        var outsider = await SignInAsync(_factory, owner, "outsider", "69432", "CreateAndJoinGroups");
+        var excluded = await SignInAsync(_factory, owner, "excluded", "69433", "None");
         var nobody = _factory.CreateClient();
 
         using var made = await owner.PostAsJsonAsync("WatchTogether/Groups", new { UserIds = Array.Empty<string>() }, token);
@@ -87,7 +87,7 @@ public sealed class WatchInvitationTests : IClassFixture<JellyfinApplicationFact
         Assert.Equal(HttpStatusCode.TooManyRequests, last);
     }
 
-    private async Task<HttpClient> SignInAsync(HttpClient owner, string name, string device, string access)
+    internal static async Task<HttpClient> SignInAsync(JellyfinApplicationFactory factory, HttpClient owner, string name, string device, string access)
     {
         var token = TestContext.Current.CancellationToken;
         using var created = await owner.PostAsJsonAsync("Users/New", new { Name = name, Password = name + "-password" }, token);
@@ -99,7 +99,7 @@ public sealed class WatchInvitationTests : IClassFixture<JellyfinApplicationFact
         Assert.Equal(HttpStatusCode.NoContent, changed.StatusCode);
 
         var header = AuthHelper.DummyAuthHeader.Replace("69420", device, StringComparison.Ordinal);
-        var client = _factory.CreateClient();
+        var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add(AuthHelper.AuthHeaderName, header);
         using var signedIn = await client.PostAsJsonAsync("Users/AuthenticateByName", new { Username = name, Pw = name + "-password" }, token);
         var accessToken = (await signedIn.Content.ReadFromJsonAsync<JsonElement>(token)).GetProperty("AccessToken").GetString();
