@@ -24,6 +24,9 @@ public sealed partial class FakeApps : IConnectedApps
     private const string OthersJson = """{"title":"Metropolis","tmdbId":2,"year":2015,"ratings":{"imdb":{"votes":3}}},{"title":"metropolis","tmdbId":3}""";
     private const string ShowJson = """{"title":"Severance","tvdbId":371980,"tmdbId":95396,"year":2022,"ended":false,"monitorNewItems":"all","remotePoster":"https://artworks.thetvdb.com/banners/v4/series/1/posters/b.jpg","seasons":[{"seasonNumber":0,"monitored":false},{"seasonNumber":1,"monitored":true},{"seasonNumber":2,"monitored":true},{"seasonNumber":3,"monitored":true}]}""";
 
+    // What Radarr gives as the start of a new profile, with a group in it
+    private const string SchemaJson = """{"name":"","upgradeAllowed":false,"cutoff":0,"items":[{"quality":{"id":0,"name":"Unknown","source":"unknown","resolution":0},"items":[],"allowed":false},{"quality":{"id":2,"name":"DVD","source":"dvd","resolution":0},"items":[],"allowed":false},{"name":"WEB 720p","id":1001,"items":[{"quality":{"id":5,"name":"WEBDL-720p","source":"webdl","resolution":720},"items":[],"allowed":false},{"quality":{"id":14,"name":"WEBRip-720p","source":"webrip","resolution":720},"items":[],"allowed":false}],"allowed":false},{"quality":{"id":6,"name":"Bluray-720p","source":"bluray","resolution":720},"items":[],"allowed":false},{"quality":{"id":3,"name":"WEBDL-1080p","source":"webdl","resolution":1080},"items":[],"allowed":false},{"quality":{"id":7,"name":"Bluray-1080p","source":"bluray","resolution":1080},"items":[],"allowed":false},{"quality":{"id":30,"name":"Remux-1080p","source":"bluray","resolution":1080},"items":[],"allowed":false},{"quality":{"id":18,"name":"WEBDL-2160p","source":"webdl","resolution":2160},"items":[],"allowed":false}]}""";
+
     private int _nextId = 7;
 
     public ConnectedAppsOptions Options { get; } = new();
@@ -44,6 +47,15 @@ public sealed partial class FakeApps : IConnectedApps
     public List<JsonObject> Queue { get; } = [];
 
     public List<JsonObject> History { get; } = [];
+
+    public List<JsonObject> Profiles { get; } = [new JsonObject { ["id"] = 4, ["name"] = "HD" }];
+
+    /// <summary>
+    /// Gets what the search sites have when somebody asks for everything.
+    /// </summary>
+    public List<JsonObject> Copies { get; } = [];
+
+    public int CopySearches { get; private set; }
 
     /// <summary>
     /// Gets or sets a search that finds a download after it was looked at this many times.
@@ -129,6 +141,19 @@ public sealed partial class FakeApps : IConnectedApps
             ["statusMessages"] = new JsonArray(new JsonObject { ["messages"] = message is null ? [] : new JsonArray(message) })
         });
 
+    public void AddCopy(string title, int lines, double gigabytes, int seeders, params string[] rejections)
+        => Copies.Add(new JsonObject
+        {
+            ["title"] = title,
+            ["quality"] = Quality(lines),
+            ["size"] = gigabytes * 1e9,
+            ["protocol"] = "torrent",
+            ["seeders"] = seeders,
+            ["rejections"] = new JsonArray([.. rejections.Select(i => JsonValue.Create(i))])
+        });
+
+    public static JsonObject Quality(int lines) => new() { ["quality"] = new JsonObject { ["name"] = $"WEBDL-{lines}p", ["resolution"] = lines, ["source"] = "webdl" } };
+
     public string GetWatched() => string.Join(',', Series[0]["seasons"]!.AsArray().Where(i => i!["monitored"]!.GetValue<bool>()).Select(i => i!["seasonNumber"]!.GetValue<int>()));
 
     private static void Mark(JsonObject show, IReadOnlyCollection<int> watched)
@@ -169,6 +194,11 @@ public sealed partial class FakeApps : IConnectedApps
                 return null;
             }
 
+            if (name == "qualityprofile")
+            {
+                return Add(Profiles, body!.DeepClone().AsObject());
+            }
+
             Sent.Add((method, path, body));
             if (name == "queue/bulk")
             {
@@ -204,10 +234,20 @@ public sealed partial class FakeApps : IConnectedApps
             "episode" => ToArray(Episodes),
             "queue" => new JsonObject { ["records"] = ToArray(Queue.Where(i => i["seasonNumber"] is null == isRadarr)) },
             "history/movie" or "history/series" => ToArray(History),
-            "qualityprofile" => JsonNode.Parse("""[{"id":4,"name":"HD"}]"""),
+            "qualityprofile" => ToArray(Profiles),
+            "qualityprofile/schema" => JsonNode.Parse(SchemaJson),
+            "qualitydefinition" => new JsonArray(),
+            "history" => new JsonObject { ["records"] = ToArray(History) },
+            "release" => GetCopies(),
             "rootfolder" => new JsonArray(new JsonObject { ["path"] = "/media/movies", ["freeSpace"] = FreeBytes }),
             _ => new JsonArray()
         };
+    }
+
+    private JsonArray GetCopies()
+    {
+        CopySearches++;
+        return ToArray(Copies);
     }
 
     private JsonArray GetCommands()

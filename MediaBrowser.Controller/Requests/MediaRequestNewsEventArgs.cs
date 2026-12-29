@@ -71,4 +71,9 @@ public class MediaRequestNewsEventArgs : EventArgs
     /// Gets how many episodes are wanted.
     /// </summary>
     public int? EpisodesWanted { get; init; }
+
+    /// <summary>
+    /// Gets the quality somebody chose, when that is the news.
+    /// </summary>
+    public MediaQuality? Quality { get; init; }
 }

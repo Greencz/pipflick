@@ -947,6 +947,9 @@ namespace Jellyfin.Server.Implementations.Migrations
                     b.Property<bool>("IsNews")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("IsReplacement")
+                        .HasColumnType("INTEGER");
+
                     b.Property<Guid?>("ItemId")
                         .HasColumnType("TEXT");
 
@@ -959,7 +962,13 @@ namespace Jellyfin.Server.Implementations.Migrations
                     b.Property<int>("Problem")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("Quality")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("SeasonNumbers")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SubtitleLanguages")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Title")

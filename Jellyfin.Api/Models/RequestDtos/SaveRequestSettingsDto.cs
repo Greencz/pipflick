@@ -1,4 +1,6 @@
+using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
+using Jellyfin.Database.Implementations.Enums;
 
 namespace Jellyfin.Api.Models.RequestDtos;
 
@@ -18,4 +20,15 @@ public class SaveRequestSettingsDto
     /// </summary>
     [Range(0, 100_000)]
     public int KeepFreeGigabytes { get; set; }
+
+    /// <summary>
+    /// Gets or sets the qualities people can choose.
+    /// </summary>
+    [MaxLength(4)]
+    public IReadOnlyList<MediaQuality>? Qualities { get; set; }
+
+    /// <summary>
+    /// Gets or sets the quality that is chosen unless somebody changes it.
+    /// </summary>
+    public MediaQuality? UsualQuality { get; set; }
 }

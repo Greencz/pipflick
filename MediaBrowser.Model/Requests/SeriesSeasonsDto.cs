@@ -15,6 +15,7 @@ namespace MediaBrowser.Model.Requests;
 /// <param name="WantsNewEpisodes">Whether you get new episodes already.</param>
 /// <param name="ItemId">The series in the library, when there is something of it.</param>
 /// <param name="Seasons">The seasons, the first one first.</param>
+/// <param name="Minutes">How long an episode usually is, when that is known.</param>
 public record SeriesSeasonsDto(
     int ExternalId,
     string Title,
@@ -24,4 +25,5 @@ public record SeriesSeasonsDto(
     bool IsEnded,
     bool WantsNewEpisodes,
     Guid? ItemId,
-    IReadOnlyList<SeasonDto> Seasons);
+    IReadOnlyList<SeasonDto> Seasons,
+    int? Minutes = null);

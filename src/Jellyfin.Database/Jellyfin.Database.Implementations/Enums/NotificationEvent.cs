@@ -129,5 +129,10 @@ public enum NotificationEvent
     /// <summary>
     /// A connected app that worked does not answer any more.
     /// </summary>
-    AppStopped = 24
+    AppStopped = 24,
+
+    /// <summary>
+    /// Somebody else chose another quality for what you wait for.
+    /// </summary>
+    RequestQualityChanged = 25
 }

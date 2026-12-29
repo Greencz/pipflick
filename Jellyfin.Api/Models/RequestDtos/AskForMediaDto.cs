@@ -36,4 +36,16 @@ public class AskForMediaDto
     /// Gets or sets a value indicating whether friends don't get to see it.
     /// </summary>
     public bool IsHidden { get; set; }
+
+    /// <summary>
+    /// Gets or sets the quality, or null for the usual one.
+    /// </summary>
+    [EnumDataType(typeof(MediaQuality))]
+    public MediaQuality? Quality { get; set; }
+
+    /// <summary>
+    /// Gets or sets the languages of the subtitles to get with it, like "cs" or "pt-BR".
+    /// </summary>
+    [MaxLength(8)]
+    public IReadOnlyList<string>? SubtitleLanguages { get; set; }
 }

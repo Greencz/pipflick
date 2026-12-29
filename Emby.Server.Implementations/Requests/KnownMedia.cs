@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Nodes;
+using Jellyfin.Database.Implementations.Enums;
 
 namespace Emby.Server.Implementations.Requests;
 
@@ -15,6 +16,11 @@ internal sealed record KnownMedia(JsonObject Json, IReadOnlyList<KnownEpisode> E
     public bool IsWatched => MediaDownloader.ReadBool(Json["monitored"]);
 
     public bool HasFile => MediaDownloader.ReadBool(Json["hasFile"]) || MediaDownloader.ReadInt(Json["statistics"]?["episodeFileCount"]) > 0;
+
+    public int ProfileId => MediaDownloader.ReadInt(Json["qualityProfileId"]);
+
+    // Gets the quality of the file of a film.
+    public MediaQuality? FileQuality => HasFile ? MediaQualities.Of(Json["movieFile"]?["quality"]?["quality"]) : null;
 
     public bool IsEnded => MediaDownloader.ReadBool(Json["ended"]);
 

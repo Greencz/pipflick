@@ -53,5 +53,10 @@ public enum MediaRequestNews
     /// <summary>
     /// The one who asked took it back. For administrators, who then have nothing to answer any more.
     /// </summary>
-    Cancelled = 9
+    Cancelled = 9,
+
+    /// <summary>
+    /// Somebody else who waits for it chose another quality.
+    /// </summary>
+    QualityChanged = 10
 }

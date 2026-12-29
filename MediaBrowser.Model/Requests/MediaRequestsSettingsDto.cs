@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Jellyfin.Database.Implementations.Enums;
 
 namespace MediaBrowser.Model.Requests;
 
@@ -8,4 +9,6 @@ namespace MediaBrowser.Model.Requests;
 /// <param name="NeedsApproval">Whether an administrator has to say yes first.</param>
 /// <param name="KeepFreeGigabytes">How many gigabytes have to stay free.</param>
 /// <param name="Disks">The room Radarr and Sonarr report.</param>
-public record MediaRequestsSettingsDto(bool NeedsApproval, int KeepFreeGigabytes, IReadOnlyList<MediaDiskDto> Disks);
+/// <param name="Qualities">The qualities people can choose.</param>
+/// <param name="UsualQuality">The one that is chosen unless somebody changes it.</param>
+public record MediaRequestsSettingsDto(bool NeedsApproval, int KeepFreeGigabytes, IReadOnlyList<MediaDiskDto> Disks, IReadOnlyList<MediaQuality> Qualities, MediaQuality UsualQuality);

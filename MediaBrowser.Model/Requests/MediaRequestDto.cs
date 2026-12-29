@@ -80,6 +80,46 @@ public class MediaRequestDto
     public int? MinutesLeft { get; init; }
 
     /// <summary>
+    /// Gets how big it is, in bytes, once something was found.
+    /// </summary>
+    public long? Size { get; init; }
+
+    /// <summary>
+    /// Gets how much of it is still missing, in bytes.
+    /// </summary>
+    public long? SizeLeft { get; init; }
+
+    /// <summary>
+    /// Gets the quality it comes in, or null when nobody chose one.
+    /// </summary>
+    public MediaQuality? Quality { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether it is here already and a better copy is coming.
+    /// </summary>
+    public bool IsReplacement { get; init; }
+
+    /// <summary>
+    /// Gets when another copy is tried, for a download that does not get on.
+    /// </summary>
+    public DateTime? DateNextTry { get; init; }
+
+    /// <summary>
+    /// Gets another quality it could be had in right now, when there is nothing in the chosen one.
+    /// </summary>
+    public MediaQuality? OtherQuality { get; init; }
+
+    /// <summary>
+    /// Gets how big it is in the other quality, in bytes.
+    /// </summary>
+    public long? OtherSize { get; init; }
+
+    /// <summary>
+    /// Gets the languages of the subtitles that come with it.
+    /// </summary>
+    public IReadOnlyList<string> SubtitleLanguages { get; init; } = [];
+
+    /// <summary>
     /// Gets why it does not get any further.
     /// </summary>
     public MediaRequestProblem Problem { get; init; }

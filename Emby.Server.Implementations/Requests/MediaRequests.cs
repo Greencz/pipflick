@@ -36,11 +36,13 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
     private static readonly TimeSpan _lookEvery = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan _maxAge = TimeSpan.FromSeconds(8);
     private static readonly TimeSpan _retryEvery = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan _keepOthers = TimeSpan.FromHours(3);
 
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly SemaphoreSlim _lookNow = new(0);
     private readonly AsyncKeyedLocker<(MediaRequestKind Kind, int ExternalId)> _titleLocks = new();
     private readonly ConcurrentDictionary<(MediaRequestKind Kind, int ExternalId), (DateTime Date, TitleNow Title)> _titles = new();
+    private readonly ConcurrentDictionary<(MediaRequestKind Kind, int ExternalId), (DateTime Date, MediaCopy? Copy)> _others = new();
     private readonly IDbContextFactory<JellyfinDbContext> _dbProvider;
     private readonly IConfigurationManager _configurationManager;
     private readonly IUserManager _userManager;
@@ -52,6 +54,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
     private readonly ILogger<MediaRequests> _logger;
     private readonly MediaDownloader _downloader;
     private readonly RequestLibrary _library;
+    private readonly TimeProvider _timeProvider;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="MediaRequests"/> class.
@@ -93,7 +96,8 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
         _sessionManager = sessionManager;
         _eventManager = eventManager;
         _logger = logger;
-        _downloader = new MediaDownloader(apps);
+        _timeProvider = timeProvider;
+        _downloader = new MediaDownloader(apps, timeProvider);
         _library = new RequestLibrary(libraryManager, libraryMonitor, timeProvider, logger);
     }
 
@@ -172,7 +176,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
             return null;
         }
 
-        return new MediaTitleDto(kind, externalId, media.Title, media.Year, media.PosterUrl, _library.Find([media]).GetValueOrDefault(media)?.Id, media.Overview, media.DateOut);
+        return new MediaTitleDto(kind, externalId, media.Title, media.Year, media.PosterUrl, _library.Find([media]).GetValueOrDefault(media)?.Id, media.Overview, media.DateOut, media.Minutes);
     }
 
     /// <inheritdoc />
@@ -194,7 +198,8 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
             media.IsEnded,
             mine.Any(i => i.WantsNewEpisodes && i.DateDeclined is null),
             item?.Id,
-            await ReadSeasonsAsync(media, item, mine, cancellationToken).ConfigureAwait(false));
+            await ReadSeasonsAsync(media, item, mine, cancellationToken).ConfigureAwait(false),
+            media.Minutes);
     }
 
     /// <inheritdoc />
@@ -226,6 +231,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
             itemId ??= request.ItemId;
             var download = downloads.GetValueOrDefault((request.Kind, request.ExternalId));
             var state = GetState(request);
+            var other = status.Problem == MediaRequestProblem.NothingFound ? _others.GetValueOrDefault((request.Kind, request.ExternalId)).Copy : null;
             return new MediaRequestDto
             {
                 Id = request.Id,
@@ -242,6 +248,14 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
                 Step = status.Step,
                 Progress = status.Progress,
                 MinutesLeft = status.MinutesLeft,
+                Size = status.Size,
+                SizeLeft = status.SizeLeft,
+                Quality = request.Quality ?? status.Quality,
+                IsReplacement = request.IsReplacement,
+                DateNextTry = status.DateNextTry,
+                OtherQuality = other?.Quality,
+                OtherSize = other?.Size,
+                SubtitleLanguages = SplitLanguages(request.SubtitleLanguages),
                 Problem = state == MediaRequestState.Waiting ? GetWaitingProblem(request) : status.Problem,
                 ProblemDetail = isAdministrator ? status.Detail : null,
                 DateOut = status.DateOut,
@@ -262,8 +276,9 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
     }
 
     /// <inheritdoc />
-    public async Task<MediaAskOutcome> AskAsync(Guid userId, MediaRequestKind kind, int externalId, IReadOnlyList<int>? seasons, bool wantsNewEpisodes, bool isHidden, CancellationToken cancellationToken)
+    public async Task<MediaAskOutcome> AskAsync(Guid userId, MediaAsk ask, CancellationToken cancellationToken)
     {
+        var (kind, externalId, seasons, wantsNewEpisodes, isHidden, _, _) = ask;
         using var titleLock = await _titleLocks.LockAsync((kind, externalId), cancellationToken).ConfigureAwait(false);
 
         // The title comes from the app and not from the client, so nobody can ask for something under another name
@@ -272,6 +287,8 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
             return MediaAskOutcome.NotFound;
         }
 
+        // Something nobody may choose is as good as nothing chosen
+        var quality = ask.Quality is { } chosen && await CanChooseAsync(kind, externalId, chosen, cancellationToken).ConfigureAwait(false) ? chosen : (MediaQuality?)null;
         var item = _library.Find([media]).GetValueOrDefault(media);
         var same = await ReadAsync(all => all.Where(i => i.Kind == kind && i.ExternalId == externalId)).ConfigureAwait(false);
         var mine = same.Where(i => i.UserId.Equals(userId)).ToList();
@@ -286,7 +303,9 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
             PosterUrl = media.PosterUrl,
             DateAsked = DateTime.UtcNow,
             IsHidden = isHidden,
-            ItemId = item?.Id
+            ItemId = item?.Id,
+            Quality = quality ?? await GetUsualAsync(kind, cancellationToken).ConfigureAwait(false),
+            SubtitleLanguages = JoinLanguages(ask.SubtitleLanguages)
         };
         if (kind == MediaRequestKind.Movie)
         {
@@ -326,8 +345,10 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
             request.EpisodesTold = all.Where(i => missing.Contains(i.Number)).Sum(i => i.EpisodesHere);
         }
 
-        // What is on its way for somebody else needs no further answer
-        var outcome = same.Any(i => IsLive(i) && Covers(i, request))
+        // What is on its way for somebody else needs no further answer, and comes the way they wanted it
+        var known = same.FirstOrDefault(i => IsLive(i) && Covers(i, request));
+        request.Quality = known is null ? request.Quality : known.Quality;
+        var outcome = known is not null
             ? MediaAskOutcome.OnItsWay
             : await StartAsync(request, IsAdministrator(userId), cancellationToken).ConfigureAwait(false);
         var isOnItsWay = outcome == MediaAskOutcome.OnItsWay;
@@ -512,7 +533,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
         {
             // What to do depends on what is wrong right now
             _downloader.Forget();
-            var status = await _downloader.GetStatusAsync(request.Kind, media, seasons, download?.DateSearched ?? DateTime.MinValue, cancellationToken).ConfigureAwait(false);
+            var status = await GetDownloadAsync(request, media, download?.DateSearched ?? DateTime.MinValue, cancellationToken).ConfigureAwait(false);
             var problem = AddFolderProblem(status, media).Problem;
             if (problem == MediaRequestProblem.NotInLibrary)
             {
@@ -540,6 +561,121 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
         }).ConfigureAwait(false);
         await RefreshAsync(GetAdministrators().Append(request.UserId)).ConfigureAwait(false);
         return MediaAskOutcome.OnItsWay;
+    }
+
+    /// <inheritdoc />
+    public async Task<MediaQualitiesDto> GetQualitiesAsync(Guid userId, MediaRequestKind kind, int? externalId, CancellationToken cancellationToken)
+    {
+        var options = Options;
+        var app = MediaDownloader.AppFor(kind);
+        if (!_downloader.IsSet(kind))
+        {
+            return new MediaQualitiesDto([], MediaQuality.Hd, null);
+        }
+
+        var usual = await GetUsualAsync(kind, cancellationToken).ConfigureAwait(false) ?? MediaQuality.Hd;
+        var (sizes, speed) = await _downloader.Qualities.GetNumbersAsync(app, cancellationToken).ConfigureAwait(false);
+        var qualities = GetQualities(options, usual).Select(i => new MediaQualityDto(i, sizes[i])).ToList();
+        if (externalId is not { } id || await _downloader.GetKnownAsync(kind, id, cancellationToken).ConfigureAwait(false) is not { } known)
+        {
+            return new MediaQualitiesDto(qualities, usual, speed);
+        }
+
+        var current = kind == MediaRequestKind.Movie && known.HasFile
+            ? known.FileQuality
+            : (await _downloader.Qualities.FindAsync(app, known.ProfileId, cancellationToken).ConfigureAwait(false))?.Quality;
+        return new MediaQualitiesDto(qualities, usual, speed, current, await CanChangeAsync(userId, kind, id, known).ConfigureAwait(false));
+    }
+
+    /// <inheritdoc />
+    public async Task<MediaAskOutcome> ChangeQualityAsync(Guid userId, MediaRequestKind kind, int externalId, MediaQuality quality, CancellationToken cancellationToken)
+    {
+        if (!_downloader.IsSet(kind) || !await CanChooseAsync(kind, externalId, quality, cancellationToken).ConfigureAwait(false))
+        {
+            return MediaAskOutcome.NotFound;
+        }
+
+        using var titleLock = await _titleLocks.LockAsync((kind, externalId), cancellationToken).ConfigureAwait(false);
+        var same = await ReadAsync(all => all.Where(i => i.Kind == kind && i.ExternalId == externalId)).ConfigureAwait(false);
+        var known = await _downloader.GetKnownAsync(kind, externalId, cancellationToken).ConfigureAwait(false);
+        var mine = same.Where(i => i.UserId.Equals(userId) && GetState(i) != MediaRequestState.Declined).ToList();
+        if (known is null)
+        {
+            // Nothing began yet, so only the wish changes
+            var waiting = mine.Where(i => GetState(i) == MediaRequestState.Waiting).Select(i => i.Id).ToList();
+            foreach (var id in waiting)
+            {
+                await UpdateAsync(id, i => i.Quality = quality).ConfigureAwait(false);
+            }
+
+            await RefreshAsync(GetWatchers(userId)).ConfigureAwait(false);
+            return waiting.Count == 0 ? MediaAskOutcome.NotFound : GetOutcome(mine[0]);
+        }
+
+        if (!await CanChangeAsync(userId, kind, externalId, known).ConfigureAwait(false))
+        {
+            return MediaAskOutcome.NotFound;
+        }
+
+        var isReplacement = kind == MediaRequestKind.Movie && known.HasFile;
+        if (isReplacement && (known.FileQuality is not { } has || has >= quality))
+        {
+            // The player makes the picture smaller by itself, so nothing has to be downloaded for less
+            return MediaAskOutcome.AlreadyHere;
+        }
+
+        var live = same.Where(IsLive).ToList();
+        if (live.Count > 0 && live.All(i => i.Quality == quality))
+        {
+            return MediaAskOutcome.OnItsWay;
+        }
+
+        var request = mine.FirstOrDefault(IsLive) ?? live.FirstOrDefault() ?? mine.FirstOrDefault();
+        var isNew = isReplacement && live.Count == 0;
+        if (isNew)
+        {
+            if (_library.Find(kind, externalId) is not { } item || await _downloader.FindAsync(kind, externalId, cancellationToken).ConfigureAwait(false) is not { } media)
+            {
+                return MediaAskOutcome.NotFound;
+            }
+
+            request = new MediaRequest { Id = Guid.NewGuid(), UserId = userId, Kind = kind, ExternalId = externalId, Title = media.Title, Year = media.Year, PosterUrl = media.PosterUrl, DateAsked = DateTime.UtcNow, ItemId = item.Id, IsReplacement = true };
+        }
+
+        if (request is null)
+        {
+            return MediaAskOutcome.NotFound;
+        }
+
+        request.Quality = quality;
+        var outcome = await StartAsync(request, !isNew || IsAdministrator(userId), cancellationToken).ConfigureAwait(false);
+        if (isNew)
+        {
+            request.DateApproved = outcome == MediaAskOutcome.OnItsWay ? DateTime.UtcNow : null;
+            request.Problem = outcome == MediaAskOutcome.WaitsForSpace ? MediaRequestProblem.NoSpace : MediaRequestProblem.None;
+            var replaced = mine.Select(i => i.Id).ToList();
+            await ChangeAsync(async context =>
+            {
+                context.MediaRequests.RemoveRange(await context.MediaRequests.Where(i => replaced.Contains(i.Id)).ToListAsync(CancellationToken.None).ConfigureAwait(false));
+                context.MediaRequests.Add(request);
+            }).ConfigureAwait(false);
+        }
+        else if (outcome == MediaAskOutcome.OnItsWay)
+        {
+            foreach (var one in live)
+            {
+                await UpdateAsync(one.Id, i =>
+                {
+                    i.Quality = quality;
+                    i.Problem = MediaRequestProblem.None;
+                }).ConfigureAwait(false);
+            }
+
+            await TellAsync(MediaRequestNews.QualityChanged, request, live.Select(i => i.UserId).Where(i => !i.Equals(userId)), quality: quality).ConfigureAwait(false);
+        }
+
+        await RefreshAsync(live.Select(i => i.UserId).Append(userId).SelectMany(GetWatchers)).ConfigureAwait(false);
+        return outcome;
     }
 
     /// <inheritdoc />
@@ -589,12 +725,13 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
             }
         }
 
-        return new MediaRequestsSettingsDto(options.NeedsApproval, options.KeepFreeGigabytes, disks);
+        return new MediaRequestsSettingsDto(options.NeedsApproval, options.KeepFreeGigabytes, disks, GetQualities(options, null), options.UsualQuality ?? await GetUsualAsync(MediaRequestKind.Movie, cancellationToken).ConfigureAwait(false) ?? MediaQuality.Hd);
     }
 
     /// <inheritdoc />
     public void SaveSettings(MediaRequestsOptions options)
     {
+        options.Qualities = options.Qualities.Where(Enum.IsDefined).Distinct().Order().ToArray();
         _configurationManager.SaveConfiguration(MediaRequestsOptions.ConfigurationKey, options);
 
         // What waits may be allowed now
@@ -607,6 +744,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
         _writeLock.Dispose();
         _lookNow.Dispose();
         _titleLocks.Dispose();
+        _downloader.Dispose();
         base.Dispose();
     }
 
@@ -646,22 +784,30 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
     {
         try
         {
-            while (true)
-            {
-                await _lookNow.WaitAsync(_lookEvery, stoppingToken).ConfigureAwait(false);
-                try
-                {
-                    await LookAsync(stoppingToken).ConfigureAwait(false);
-                }
-                catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
-                {
-                    _logger.LogError(ex, "Could not look for what people asked for");
-                }
-            }
+            // Asking the search sites takes a minute, and what arrives meanwhile should not wait for that
+            await Task.WhenAll(
+                RepeatAsync(() => _lookNow.WaitAsync(_lookEvery, stoppingToken), LookAsync, stoppingToken),
+                RepeatAsync(() => Task.Delay(_lookEvery, stoppingToken), LookForOthersAsync, stoppingToken)).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
             // The server stops
+        }
+    }
+
+    private async Task RepeatAsync(Func<Task> waitAsync, Func<CancellationToken, Task> lookAsync, CancellationToken stoppingToken)
+    {
+        while (true)
+        {
+            await waitAsync().ConfigureAwait(false);
+            try
+            {
+                await lookAsync(stoppingToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+            {
+                _logger.LogError(ex, "Could not look for what people asked for");
+            }
         }
     }
 
@@ -773,7 +919,8 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
         }
 
         var wasInLibrary = _library.Find(request.Kind, request.ExternalId) is not null;
-        var change = await _downloader.GetAsync(request.Kind, request.ExternalId, SeasonNumbers.Parse(request.SeasonNumbers), request.WantsNewEpisodes, cancellationToken).ConfigureAwait(false);
+        var change = await _downloader.GetAsync(request.Kind, request.ExternalId, SeasonNumbers.Parse(request.SeasonNumbers), request.WantsNewEpisodes, request.Quality, request.IsReplacement, cancellationToken).ConfigureAwait(false);
+        _others.TryRemove((request.Kind, request.ExternalId), out _);
         _titles.TryRemove((request.Kind, request.ExternalId), out _);
         _logger.LogInformation("{Title} was asked for and is being looked for", request.Title);
         await ChangeAsync(async context =>
@@ -943,8 +1090,18 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
         var item = _library.Find(kind, externalId);
         if (kind == MediaRequestKind.Movie && item is not null)
         {
-            await ArriveAsync(waiting, item.Id).ConfigureAwait(false);
-            return;
+            // Who wants a better copy waits for that one
+            var arriving = waiting.Where(i => !i.IsReplacement).ToList();
+            if (arriving.Count > 0)
+            {
+                await ArriveAsync(arriving, item.Id).ConfigureAwait(false);
+            }
+
+            waiting = waiting.Except(arriving).ToList();
+            if (waiting.Count == 0)
+            {
+                return;
+            }
         }
 
         if (!_downloader.IsSet(kind))
@@ -962,7 +1119,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
             {
                 statuses[request.Id] = title.Known is null
                     ? new MediaStatus(MediaRequestStep.None, Problem: MediaRequestProblem.Removed)
-                    : await _downloader.GetStatusAsync(kind, title.Known, SeasonNumbers.Parse(request.SeasonNumbers), searched ?? request.DateApproved!.Value, cancellationToken).ConfigureAwait(false);
+                    : await GetDownloadAsync(request, title.Known, searched ?? request.DateApproved!.Value, cancellationToken).ConfigureAwait(false);
             }
         }
         catch (ConnectedAppException ex)
@@ -1008,6 +1165,22 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
             }
             else if (title.Known?.HasFile == true)
             {
+                if (request.IsReplacement && status.Step == MediaRequestStep.Importing && item is not null && !status.IsInQueue && title.Known.FileQuality >= request.Quality)
+                {
+                    // The library reads the new file by itself, and until then it still shows the old one
+                    _library.Forget(title.Known.Folder);
+                    _library.PointOut(kind, title.Known.Folder);
+                    _library.Forget(title.Known.Folder);
+                    arrived.Add(request);
+                    continue;
+                }
+
+                if (request.IsReplacement)
+                {
+                    await LookForProblemsAsync(request, status).ConfigureAwait(false);
+                    continue;
+                }
+
                 _library.PointOut(kind, title.Known.Folder);
                 status = AddFolderProblem(status, title.Known);
             }
@@ -1060,6 +1233,146 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
         }
     }
 
+    /// <summary>
+    /// Looks for another copy when a download is too slow, and for other qualities when there is nothing in the wanted one.
+    /// The search sites take their time, so this only does one title at once and holds nobody up.
+    /// </summary>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A task.</returns>
+    internal async Task LookForOthersAsync(CancellationToken cancellationToken)
+    {
+        var coming = await ReadAsync(all => all.Where(i => i.DateApproved != null && i.DateArrived == null)).ConfigureAwait(false);
+        foreach (var (kind, externalId) in coming.Select(i => (i.Kind, i.ExternalId)).Distinct())
+        {
+            var request = coming.First(i => i.Kind == kind && i.ExternalId == externalId);
+            var searched = (await ReadDownloadsAsync().ConfigureAwait(false)).GetValueOrDefault((kind, externalId))?.DateSearched ?? DateTime.MinValue;
+            if (!_downloader.IsSet(kind))
+            {
+                continue;
+            }
+
+            IReadOnlyList<string> slow = [];
+            try
+            {
+                var item = _library.Find(kind, externalId);
+                if ((await GetTitleAsync(kind, externalId, item, cancellationToken).ConfigureAwait(false)).Known is not { } known)
+                {
+                    continue;
+                }
+
+                var status = await GetDownloadAsync(request, known, searched, cancellationToken).ConfigureAwait(false);
+                slow = status.DownloadIds;
+                var isDue = status.DateNextTry <= _timeProvider.GetUtcNow().UtcDateTime;
+                var isNothing = status.Problem == MediaRequestProblem.NothingFound && !(_others.TryGetValue((kind, externalId), out var last) && DateTime.UtcNow - last.Date < _keepOthers);
+                if (!isDue && !isNothing)
+                {
+                    continue;
+                }
+
+                var season = SeasonNumbers.Parse(request.SeasonNumbers)?.Order().Cast<int?>().FirstOrDefault();
+                var copies = await _downloader.GetCopiesAsync(kind, known, season, cancellationToken).ConfigureAwait(false);
+                if (isNothing)
+                {
+                    var allowed = GetQualities(Options, request.Quality).Append(MediaQuality.Sd).ToHashSet();
+                    var other = copies
+                        .Where(i => i.IsShared && i.IsOnlyOtherQuality && i.Quality != request.Quality && allowed.Contains(i.Quality))
+                        .OrderBy(i => Math.Abs((int)i.Quality - (int)(request.Quality ?? MediaQuality.Hd)))
+                        .ThenByDescending(i => i.Quality)
+                        .ThenBy(i => i.Size)
+                        .FirstOrDefault();
+                    _others[(kind, externalId)] = (DateTime.UtcNow, other);
+                    if (other is not null)
+                    {
+                        await RefreshAsync(GetWatchers(request.UserId)).ConfigureAwait(false);
+                    }
+                }
+                else if (copies.Any(i => i.IsShared && i.IsWanted && !status.Copies.Contains(i.Title, StringComparer.OrdinalIgnoreCase)))
+                {
+                    using var titleLock = await _titleLocks.LockAsync((kind, externalId), cancellationToken).ConfigureAwait(false);
+                    _logger.LogInformation("The download of {Title} hardly moves, so another copy is tried", request.Title);
+                    await _downloader.RetryAsync(kind, known, SeasonNumbers.Parse(request.SeasonNumbers), status.Problem, cancellationToken).ConfigureAwait(false);
+                    await SetSearchedAsync(kind, externalId).ConfigureAwait(false);
+                    await RefreshAsync(GetWatchers(request.UserId)).ConfigureAwait(false);
+                }
+                else
+                {
+                    _downloader.Keep(status.DownloadIds);
+                }
+
+                return;
+            }
+            catch (ConnectedAppException ex)
+            {
+                // Not again every minute
+                _logger.LogDebug("{App} did not answer: {Problem}", MediaDownloader.AppFor(kind), ex.Message);
+                _others[(kind, externalId)] = (DateTime.UtcNow, null);
+                _downloader.Postpone(slow);
+            }
+        }
+    }
+
+    private Task SetSearchedAsync(MediaRequestKind kind, int externalId) => ChangeAsync(async context =>
+    {
+        if (await context.MediaDownloads.FirstOrDefaultAsync(i => i.Kind == kind && i.ExternalId == externalId, CancellationToken.None).ConfigureAwait(false) is { } download)
+        {
+            download.DateSearched = DateTime.UtcNow;
+        }
+    });
+
+    /// <summary>
+    /// Gets how far a download is. The file that is here says nothing about the better one somebody waits for.
+    /// </summary>
+    private async Task<MediaStatus> GetDownloadAsync(MediaRequest request, KnownMedia known, DateTime searched, CancellationToken cancellationToken)
+    {
+        var status = await _downloader.GetStatusAsync(request.Kind, known, SeasonNumbers.Parse(request.SeasonNumbers), searched, cancellationToken).ConfigureAwait(false);
+        if (!request.IsReplacement || status.Step != MediaRequestStep.Importing || status.IsInQueue || known.FileQuality is null || known.FileQuality >= request.Quality)
+        {
+            return status;
+        }
+
+        return DateTime.UtcNow - searched < MediaStatus.SearchTime
+            ? new MediaStatus(MediaRequestStep.Searching)
+            : new MediaStatus(MediaRequestStep.Searching, Problem: MediaRequestProblem.NothingFound);
+    }
+
+    /// <summary>
+    /// Gets the qualities people can choose. The usual one is always among them.
+    /// </summary>
+    private static IReadOnlyList<MediaQuality> GetQualities(MediaRequestsOptions options, MediaQuality? usual)
+        => options.Qualities.Concat(usual is { } quality ? [quality] : []).Where(Enum.IsDefined).Distinct().Order().ToList();
+
+    private async Task<MediaQuality?> GetUsualAsync(MediaRequestKind kind, CancellationToken cancellationToken)
+        => Options.UsualQuality ?? (_downloader.IsSet(kind) ? await _downloader.Qualities.GetChosenAsync(MediaDownloader.AppFor(kind), cancellationToken).ConfigureAwait(false) : null);
+
+    /// <summary>
+    /// Gets whether people can have a quality: one of the list, or the one that was offered because there is no other.
+    /// </summary>
+    private async Task<bool> CanChooseAsync(MediaRequestKind kind, int externalId, MediaQuality quality, CancellationToken cancellationToken)
+        => GetQualities(Options, await GetUsualAsync(kind, cancellationToken).ConfigureAwait(false)).Contains(quality)
+            || _others.GetValueOrDefault((kind, externalId)).Copy?.Quality == quality;
+
+    /// <summary>
+    /// Everybody changes what they asked for themselves, and what is here already.
+    /// </summary>
+    private async Task<bool> CanChangeAsync(Guid userId, MediaRequestKind kind, int externalId, KnownMedia known)
+    {
+        if (IsAdministrator(userId) || (await ReadAsync(all => all.Where(i => i.UserId.Equals(userId) && i.Kind == kind && i.ExternalId == externalId)).ConfigureAwait(false)).Any(IsLive))
+        {
+            return true;
+        }
+
+        return kind == MediaRequestKind.Movie && known.HasFile && _library.Find(kind, externalId) is { } item && _library.CanSee(item.Id, userId);
+    }
+
+    private static string? JoinLanguages(IReadOnlyList<string>? languages)
+    {
+        // Only what looks like a language, because it is handed on to another app
+        var codes = (languages ?? []).Select(i => i.Trim()).Where(i => i.Length is >= 2 and <= 12 && i.All(letter => char.IsAsciiLetterOrDigit(letter) || letter == '-')).Distinct(StringComparer.OrdinalIgnoreCase).Take(8).ToList();
+        return codes.Count == 0 ? null : string.Join(',', codes);
+    }
+
+    private static IReadOnlyList<string> SplitLanguages(string? languages) => languages?.Split(',', StringSplitOptions.RemoveEmptyEntries) ?? [];
+
     private async Task ArriveAsync(IReadOnlyList<MediaRequest> arrived, Guid itemId)
     {
         foreach (var request in arrived)
@@ -1080,7 +1393,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
     private async Task<(MediaStatus Status, int? Here, int? Wanted, Guid? ItemId)> GetStatusAsync(MediaRequest request, ConcurrentDictionary<MediaRequestKind, string> silent, DateTime? searched, CancellationToken cancellationToken)
     {
         var item = _library.Find(request.Kind, request.ExternalId);
-        if (request.Kind == MediaRequestKind.Movie && item is not null)
+        if (request.Kind == MediaRequestKind.Movie && item is not null && !request.IsReplacement)
         {
             // It is noticed within a minute
             return (new MediaStatus(MediaRequestStep.Importing), null, null, item.Id);
@@ -1101,10 +1414,10 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
                     return (new MediaStatus(MediaRequestStep.None, Problem: MediaRequestProblem.Removed), null, null, item?.Id);
                 }
 
-                var status = await _downloader.GetStatusAsync(request.Kind, title.Known, SeasonNumbers.Parse(request.SeasonNumbers), searched ?? request.DateApproved!.Value, cancellationToken).ConfigureAwait(false);
+                var status = await GetDownloadAsync(request, title.Known, searched ?? request.DateApproved!.Value, cancellationToken).ConfigureAwait(false);
                 if (request.Kind == MediaRequestKind.Movie)
                 {
-                    return (AddFolderProblem(status, title.Known), null, null, null);
+                    return (request.IsReplacement ? status : AddFolderProblem(status, title.Known), null, null, item?.Id);
                 }
 
                 var (here, wanted, files) = title.Count(request);
@@ -1274,7 +1587,8 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
         MediaRequestProblem problem = MediaRequestProblem.None,
         Guid? itemId = null,
         int? here = null,
-        int? wanted = null)
+        int? wanted = null,
+        MediaQuality? quality = null)
     {
         var people = userIds.Distinct().ToList();
         return people.Count == 0 ? Task.CompletedTask : _eventManager.PublishAsync(new MediaRequestNewsEventArgs
@@ -1290,7 +1604,8 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
             Reason = reason,
             Problem = problem,
             EpisodesHere = here,
-            EpisodesWanted = wanted
+            EpisodesWanted = wanted,
+            Quality = quality
         });
     }
 

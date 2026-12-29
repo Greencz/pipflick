@@ -23,7 +23,8 @@ internal sealed record FoundMedia(
     int Votes,
     IReadOnlyDictionary<string, string> ProviderIds,
     bool IsEnded = false,
-    DateTime? DateOut = null)
+    DateTime? DateOut = null,
+    int? Minutes = null)
 {
     // Just enough to look for it in the library
     public static FoundMedia Of(MediaRequestKind kind, int externalId, string? title = null)
@@ -78,7 +79,8 @@ internal sealed record FoundMedia(
             MediaDownloader.ReadInt(isMovie ? ratings?["imdb"]?["votes"] ?? ratings?["tmdb"]?["votes"] : ratings?["votes"]),
             ids,
             MediaDownloader.ReadBool(json["ended"]),
-            isMovie ? MediaStatus.GetPremiere(json) : null);
+            isMovie ? MediaStatus.GetPremiere(json) : null,
+            MediaDownloader.ReadInt(json["runtime"]) is > 0 and var minutes ? minutes : null);
     }
 
     // Looking something up by its number gives only the list of all pictures

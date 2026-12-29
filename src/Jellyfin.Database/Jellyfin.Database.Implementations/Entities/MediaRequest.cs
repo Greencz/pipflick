@@ -102,4 +102,19 @@ public class MediaRequest
     /// Gets or sets how many of the wanted episodes were in the library when people last heard about it.
     /// </summary>
     public int EpisodesTold { get; set; }
+
+    /// <summary>
+    /// Gets or sets the quality it is wanted in, or null when nobody chose one.
+    /// </summary>
+    public MediaQuality? Quality { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether it is here already, and a better copy is wanted.
+    /// </summary>
+    public bool IsReplacement { get; set; }
+
+    /// <summary>
+    /// Gets or sets the languages of the subtitles that are wanted with it, separated by commas, or null.
+    /// </summary>
+    public string? SubtitleLanguages { get; set; }
 }

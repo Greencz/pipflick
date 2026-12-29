@@ -58,5 +58,10 @@ public enum MediaRequestProblem
     /// <summary>
     /// It was downloaded, but the library does not see it. The folders do not match.
     /// </summary>
-    NotInLibrary = 10
+    NotInLibrary = 10,
+
+    /// <summary>
+    /// Hardly anybody shares it, so it would take very long.
+    /// </summary>
+    Slow = 11
 }

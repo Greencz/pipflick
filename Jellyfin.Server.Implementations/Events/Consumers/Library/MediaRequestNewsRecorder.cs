@@ -55,7 +55,8 @@ public class MediaRequestNewsRecorder : IEventConsumer<MediaRequestNewsEventArgs
                 Reason = eventArgs.Reason,
                 Problem = eventArgs.Problem == MediaRequestProblem.None ? null : eventArgs.Problem,
                 EpisodesHere = eventArgs.EpisodesHere,
-                EpisodesWanted = eventArgs.EpisodesWanted
+                EpisodesWanted = eventArgs.EpisodesWanted,
+                Quality = eventArgs.Quality
             }
         });
         return Task.CompletedTask;
@@ -88,6 +89,7 @@ public class MediaRequestNewsRecorder : IEventConsumer<MediaRequestNewsEventArgs
             MediaRequestNews.Here => NotificationEvent.RequestHere,
             MediaRequestNews.Stuck => NotificationEvent.RequestStuck,
             MediaRequestNews.DiskFull => NotificationEvent.DiskFull,
+            MediaRequestNews.QualityChanged => NotificationEvent.RequestQualityChanged,
             _ => null
         };
 }

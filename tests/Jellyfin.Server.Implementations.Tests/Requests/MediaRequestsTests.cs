@@ -117,7 +117,7 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
         var request = Assert.Single(await GetAsync(_anna));
         Assert.Equal(("Metropolis", 1927, MediaRequestStep.Searching, MediaRequestProblem.None), (request.Title, request.Year, request.Step, request.Problem));
         Assert.Equal("https://image.tmdb.org/t/p/w342/a.jpg", request.PosterUrl);
-        Assert.Equal(MediaAskOutcome.NotFound, await _requests.AskAsync(_anna.Id, MediaRequestKind.Movie, 12345, null, false, false, CancellationToken.None));
+        Assert.Equal(MediaAskOutcome.NotFound, await _requests.AskAsync(_anna.Id, new MediaAsk(MediaRequestKind.Movie, 12345, null, false, false), CancellationToken.None));
     }
 
     [Fact]
@@ -490,7 +490,7 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
     public async Task NewEpisodes_ComeWithTheRunningSeason()
     {
         AddShowToLibrary((1, 1), (1, 2), (1, 3));
-        Assert.Equal(MediaAskOutcome.OnItsWay, await _requests.AskAsync(_anna.Id, MediaRequestKind.Series, Show, [1], true, false, CancellationToken.None));
+        Assert.Equal(MediaAskOutcome.OnItsWay, await _requests.AskAsync(_anna.Id, new MediaAsk(MediaRequestKind.Series, Show, [1], true, false), CancellationToken.None));
         Assert.Equal(("3", "all"), (_apps.GetWatched(), _apps.Series[0]["monitorNewItems"]!.ToString()));
         _apps.AddEpisodes();
         Assert.True((await _requests.GetSeasonsAsync(_anna.Id, Show, CancellationToken.None))!.WantsNewEpisodes);
@@ -769,6 +769,151 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
     }
 
     [Fact]
+    public async Task Quality_IsWhatSomebodyChose()
+    {
+        Assert.Equal(MediaAskOutcome.OnItsWay, await _requests.AskAsync(_anna.Id, new MediaAsk(MediaRequestKind.Movie, Film, Quality: MediaQuality.FullHd, SubtitleLanguages: ["cs", "../x", "cs"]), CancellationToken.None));
+        Assert.Equal("PipFlick: Full HD", GetProfile());
+        var request = Assert.Single(await GetAsync(_anna));
+        Assert.Equal((MediaQuality.FullHd, false), (request.Quality, request.IsReplacement));
+        Assert.Equal(["cs"], request.SubtitleLanguages);
+
+        // Whoever asks after that waits for the same one
+        await _requests.AskAsync(_ben.Id, new MediaAsk(MediaRequestKind.Movie, Film, Quality: MediaQuality.Hd), CancellationToken.None);
+        Assert.Equal("PipFlick: Full HD", GetProfile());
+        Assert.Equal(MediaQuality.FullHd, Assert.Single(await GetAsync(_ben)).Quality);
+    }
+
+    [Fact]
+    public async Task Quality_NobodyMayChoose_IsTheUsualOne()
+    {
+        _options.UsualQuality = MediaQuality.Hd;
+        await _requests.AskAsync(_anna.Id, new MediaAsk(MediaRequestKind.Movie, Film, Quality: MediaQuality.Uhd), CancellationToken.None);
+        Assert.Equal("PipFlick: HD", GetProfile());
+        Assert.Equal(MediaAskOutcome.NotFound, await ChangeAsync(_anna, MediaQuality.Uhd));
+        var offer = await _requests.GetQualitiesAsync(_anna.Id, MediaRequestKind.Movie, Film, CancellationToken.None);
+        Assert.Equal([MediaQuality.Hd, MediaQuality.FullHd], offer.Qualities.Select(i => i.Quality));
+        Assert.Equal((MediaQuality.Hd, MediaQuality.Hd, true), (offer.Usual, offer.Current, offer.CanChange));
+        Assert.False((await _requests.GetQualitiesAsync(_ben.Id, MediaRequestKind.Movie, Film, CancellationToken.None)).CanChange);
+    }
+
+    [Fact]
+    public async Task ChangeQuality_StartsAnewForEverybodyWhoWaits()
+    {
+        _options.UsualQuality = MediaQuality.Hd;
+        await AskAsync(_anna);
+        await AskAsync(_ben);
+        _apps.Download(1, _apps.Movies[0]["id"]!.GetValue<int>());
+        _apps.Queue[0]["quality"] = FakeApps.Quality(720);
+        _news.Clear();
+        _apps.Commands.Clear();
+        Assert.Equal(MediaAskOutcome.OnItsWay, await ChangeAsync(_anna, MediaQuality.FullHd));
+        Assert.Equal("PipFlick: Full HD", GetProfile());
+        Assert.Empty(_apps.Queue);
+        Assert.Equal("MoviesSearch", Assert.Single(_apps.Commands)["name"]!.ToString());
+        Assert.Equal(MediaQuality.FullHd, Assert.Single(await GetAsync(_ben)).Quality);
+        var news = Assert.Single(_news);
+        Assert.Equal((MediaRequestNews.QualityChanged, MediaQuality.FullHd), (news.News, news.Quality));
+        Assert.Equal([_ben.Id], news.UserIds);
+
+        // Choosing the same again does not begin anew
+        Assert.Equal(MediaAskOutcome.OnItsWay, await ChangeAsync(_ben, MediaQuality.FullHd));
+        Assert.Single(_apps.Commands);
+    }
+
+    [Fact]
+    public async Task ChangeQuality_IsNotForThoseWhoDoNotWait()
+    {
+        await AskAsync(_anna);
+        _apps.Sent.Clear();
+        Assert.Equal(MediaAskOutcome.NotFound, await ChangeAsync(_ben, MediaQuality.FullHd));
+        Assert.Empty(_apps.Sent);
+    }
+
+    [Fact]
+    public async Task ChangeQuality_OfAFilmThatIsHere_KeepsItUntilTheBetterOneCame()
+    {
+        await AskAsync(_anna);
+        SetFile(720);
+        AddFilmToLibrary();
+        await LookAgainAsync();
+        Assert.Equal(MediaRequestState.Arrived, Assert.Single(await GetAsync(_anna)).State);
+        _news.Clear();
+
+        // The player makes the picture smaller by itself
+        Assert.Equal(MediaAskOutcome.AlreadyHere, await ChangeAsync(_ben, MediaQuality.Hd));
+        Assert.Equal(MediaAskOutcome.OnItsWay, await ChangeAsync(_ben, MediaQuality.FullHd));
+        Assert.DoesNotContain(_apps.Sent, i => i.Method == HttpMethod.Delete);
+        var request = Assert.Single(await GetAsync(_ben));
+        Assert.Equal((MediaRequestState.OnItsWay, MediaRequestStep.Searching, true), (request.State, request.Step, request.IsReplacement));
+        Assert.NotNull(request.ItemId);
+        await LookAgainAsync();
+        Assert.Equal(MediaRequestState.OnItsWay, Assert.Single(await GetAsync(_ben)).State);
+
+        SetFile(1080);
+        await LookAgainAsync();
+        Assert.Equal(MediaRequestState.Arrived, Assert.Single(await GetAsync(_ben)).State);
+        Assert.Contains(_news, i => i.News == MediaRequestNews.Here && i.UserIds.Contains(_ben.Id));
+    }
+
+    [Fact]
+    public async Task NothingFound_OffersWhatThereIs()
+    {
+        _options.UsualQuality = MediaQuality.Hd;
+        await AskAsync(_anna);
+        SetSearched(DateTime.UtcNow.AddHours(-1));
+        _apps.AddCopy("Metropolis.1927.2160p", 2160, 40, 9, "WEBDL-2160p is not wanted in profile");
+        _apps.AddCopy("Metropolis.1927.1080p.Dead", 1080, 3, 0, "WEBDL-1080p is not wanted in profile");
+        _apps.AddCopy("Metropolis.1927.1080p.Big", 1080, 9, 5, "WEBDL-1080p is not wanted in profile", "9 GB is larger than maximum allowed 5 GB");
+        _apps.AddCopy("Metropolis.1927.1080p", 1080, 4, 5, "WEBDL-1080p is not wanted in profile");
+        _requests.Forget();
+        await _requests.LookForOthersAsync(CancellationToken.None);
+        var request = Assert.Single(await GetAsync(_anna));
+        Assert.Equal((MediaRequestProblem.NothingFound, MediaQuality.FullHd, 4_000_000_000), (request.Problem, request.OtherQuality, request.OtherSize));
+
+        // The search sites are not asked every minute
+        await _requests.LookForOthersAsync(CancellationToken.None);
+        Assert.Equal(1, _apps.CopySearches);
+        Assert.Equal(MediaAskOutcome.OnItsWay, await ChangeAsync(_anna, MediaQuality.FullHd));
+        Assert.Null(Assert.Single(await GetAsync(_anna)).OtherQuality);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SlowDownload_MakesRoomForAnotherCopy_IfThereIsOne(bool isThereAnother)
+    {
+        await AskAsync(_anna);
+        _apps.Download(1, _apps.Movies[0]["id"]!.GetValue<int>());
+        _apps.Queue[0]["title"] = "Metropolis.1927.720p";
+        _apps.AddCopy("Metropolis.1927.720p", 720, 2, 1, "Release in queue already meets cutoff");
+        if (isThereAnother)
+        {
+            _apps.AddCopy("Metropolis.1927.720p.Other", 720, 2, 30, "Release in queue already meets cutoff");
+        }
+
+        for (var minute = 0; minute < 6; minute++)
+        {
+            _requests.Forget();
+            await GetAsync(_anna);
+            _clock.Advance(TimeSpan.FromMinutes(1));
+        }
+
+        var request = Assert.Single(await GetAsync(_anna));
+        Assert.Equal(MediaRequestProblem.Slow, request.Problem);
+        Assert.NotNull(request.DateNextTry);
+        await _requests.LookForOthersAsync(CancellationToken.None);
+        Assert.Equal(0, _apps.CopySearches);
+
+        _clock.Advance(TimeSpan.FromMinutes(20));
+        await _requests.LookForOthersAsync(CancellationToken.None);
+        Assert.Equal(1, _apps.CopySearches);
+        Assert.Equal(isThereAnother ? 0 : 1, _apps.Queue.Count);
+        _requests.Forget();
+        request = Assert.Single(await GetAsync(_anna));
+        Assert.Equal((isThereAnother ? MediaRequestProblem.None : MediaRequestProblem.Slow, null), (request.Problem, request.DateNextTry));
+    }
+
+    [Fact]
     public async Task DownloadedIntoAnotherFolder_IsToldAfterAWhile_AndNothingIsDownloadedAgain()
     {
         await AskAsync(_anna);
@@ -842,6 +987,20 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
         base.Dispose(disposing);
     }
 
+    private Task<MediaAskOutcome> ChangeAsync(User user, MediaQuality quality) => _requests.ChangeQualityAsync(user.Id, MediaRequestKind.Movie, Film, quality, CancellationToken.None);
+
+    private string GetProfile()
+    {
+        var id = _apps.Movies[0]["qualityProfileId"]!.GetValue<int>();
+        return _apps.Profiles.Single(i => i["id"]!.GetValue<int>() == id)["name"]!.ToString();
+    }
+
+    private void SetFile(int lines)
+    {
+        _apps.Movies[0]["hasFile"] = true;
+        _apps.Movies[0]["movieFile"] = new JsonObject { ["quality"] = FakeApps.Quality(lines) };
+    }
+
     private static string Pick(JsonNode? body, params string[] paths)
         => JsonSerializer.Serialize(paths.Select(path => path.Split('.').Aggregate(body, (node, name) => node?[name])));
 
@@ -881,10 +1040,10 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
     }
 
     private Task<MediaAskOutcome> AskAsync(User user)
-        => _requests.AskAsync(user.Id, MediaRequestKind.Movie, Film, null, false, false, CancellationToken.None);
+        => _requests.AskAsync(user.Id, new MediaAsk(MediaRequestKind.Movie, Film, null, false, false), CancellationToken.None);
 
     private Task<MediaAskOutcome> AskShowAsync(User user, params int[] seasons)
-        => _requests.AskAsync(user.Id, MediaRequestKind.Series, Show, seasons, false, false, CancellationToken.None);
+        => _requests.AskAsync(user.Id, new MediaAsk(MediaRequestKind.Series, Show, seasons, false, false), CancellationToken.None);
 
     private async Task CancelAsync(User user)
     {

@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel.DataAnnotations;
+using System.Linq;
 using System.Threading.Tasks;
 using Jellyfin.Api.Constants;
 using Jellyfin.Api.Extensions;
@@ -137,7 +138,48 @@ public class RequestsController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status502BadGateway)]
     public Task<ActionResult<MediaAskResultDto>> AskForMedia([FromBody, Required] AskForMediaDto media)
-        => AnswerAsync(() => _requests.AskAsync(User.GetUserId(), media.Kind, media.ExternalId, media.Seasons, media.WantsNewEpisodes, media.IsHidden, HttpContext.RequestAborted));
+        => AnswerAsync(() => _requests.AskAsync(
+            User.GetUserId(),
+            new MediaAsk(media.Kind, media.ExternalId, media.Seasons, media.WantsNewEpisodes, media.IsHidden, media.Quality, media.SubtitleLanguages),
+            HttpContext.RequestAborted));
+
+    /// <summary>
+    /// Gets the qualities people can choose, how big they are and how quickly earlier downloads came.
+    /// </summary>
+    /// <param name="kind">Whether it is about films or series.</param>
+    /// <param name="externalId">The number of a title, to get its present quality too.</param>
+    /// <response code="200">Qualities returned.</response>
+    /// <response code="502">Radarr or Sonarr did not answer.</response>
+    /// <returns>The qualities.</returns>
+    [HttpGet("Qualities")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult<MediaQualitiesDto>> GetRequestQualities([FromQuery, Required] MediaRequestKind kind, [FromQuery, Range(1, int.MaxValue)] int? externalId = null)
+    {
+        try
+        {
+            return await _requests.GetQualitiesAsync(User.GetUserId(), kind, externalId, HttpContext.RequestAborted).ConfigureAwait(false);
+        }
+        catch (ConnectedAppException ex)
+        {
+            return Explain(ex);
+        }
+    }
+
+    /// <summary>
+    /// Has a film or series come in another quality, also when it is here already.
+    /// </summary>
+    /// <param name="change">What to change.</param>
+    /// <response code="200">The quality is changed, or it says why it has to wait.</response>
+    /// <response code="404">You did not ask for it, or it can't be had in this quality.</response>
+    /// <response code="502">Radarr or Sonarr did not answer.</response>
+    /// <returns>What became of it.</returns>
+    [HttpPost("Quality")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status502BadGateway)]
+    public Task<ActionResult<MediaAskResultDto>> ChangeRequestQuality([FromBody, Required] ChangeQualityDto change)
+        => AnswerAsync(() => _requests.ChangeQualityAsync(User.GetUserId(), change.Kind, change.ExternalId, change.Quality, HttpContext.RequestAborted));
 
     /// <summary>
     /// Says yes to a request.
@@ -268,7 +310,7 @@ public class RequestsController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public ActionResult SaveRequestSettings([FromBody, Required] SaveRequestSettingsDto settings)
     {
-        _requests.SaveSettings(new MediaRequestsOptions { NeedsApproval = settings.NeedsApproval, KeepFreeGigabytes = settings.KeepFreeGigabytes });
+        _requests.SaveSettings(new MediaRequestsOptions { NeedsApproval = settings.NeedsApproval, KeepFreeGigabytes = settings.KeepFreeGigabytes, Qualities = settings.Qualities?.ToArray() ?? [MediaQuality.Hd, MediaQuality.FullHd], UsualQuality = settings.UsualQuality });
         return NoContent();
     }
 

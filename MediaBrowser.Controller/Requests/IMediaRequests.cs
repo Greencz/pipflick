@@ -61,17 +61,34 @@ public interface IMediaRequests
     Task<MediaRequestsDto> GetAsync(Guid userId, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Asks for a film or series. It is downloaded at once, unless an administrator wants to be asked first.
+    /// Asks for a film or series. It is downloaded straight away unless an administrator wants to be asked first.
     /// </summary>
     /// <param name="userId">Who asks.</param>
-    /// <param name="kind">Whether it is a film or a series.</param>
-    /// <param name="externalId">The number at TMDB or TheTVDB.</param>
-    /// <param name="seasons">The seasons that are wanted, or nothing for all of them.</param>
-    /// <param name="wantsNewEpisodes">Whether new episodes are wanted as they come out.</param>
-    /// <param name="isHidden">Whether friends don't get to see it.</param>
+    /// <param name="ask">What is asked for.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>What became of it.</returns>
-    Task<MediaAskOutcome> AskAsync(Guid userId, MediaRequestKind kind, int externalId, IReadOnlyList<int>? seasons, bool wantsNewEpisodes, bool isHidden, CancellationToken cancellationToken);
+    /// <returns>What becomes of it.</returns>
+    Task<MediaAskOutcome> AskAsync(Guid userId, MediaAsk ask, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Gets the qualities people can choose, and what they mean for one title.
+    /// </summary>
+    /// <param name="userId">Who wants to know.</param>
+    /// <param name="kind">Whether it is about films or series.</param>
+    /// <param name="externalId">The number of a title, or null.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The qualities.</returns>
+    Task<MediaQualitiesDto> GetQualitiesAsync(Guid userId, MediaRequestKind kind, int? externalId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Has a title come in another quality, for everybody who waits for it. A film that is here is replaced once the better one came.
+    /// </summary>
+    /// <param name="userId">Who wants it.</param>
+    /// <param name="kind">Whether it is a film or a series.</param>
+    /// <param name="externalId">Its number at TMDB for a film or at TheTVDB for a series.</param>
+    /// <param name="quality">The quality.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>What becomes of it.</returns>
+    Task<MediaAskOutcome> ChangeQualityAsync(Guid userId, MediaRequestKind kind, int externalId, MediaQuality quality, CancellationToken cancellationToken);
 
     /// <summary>
     /// Says yes, and has it downloaded.

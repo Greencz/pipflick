@@ -17,28 +17,38 @@ namespace Emby.Server.Implementations.Requests;
 /// <summary>
 /// Speaks with Radarr about films and with Sonarr about series.
 /// </summary>
-internal sealed class MediaDownloader
+internal sealed class MediaDownloader : IDisposable
 {
     private const int ResultsPerKind = 12;
     private static readonly TimeSpan _shortTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan _searchTimeout = TimeSpan.FromSeconds(12);
+
+    // Every search site is asked, and the slowest one decides
+    private static readonly TimeSpan _copiesTimeout = TimeSpan.FromSeconds(100);
     private static readonly TimeSpan _maxAge = TimeSpan.FromSeconds(8);
     private static readonly TimeSpan _settleTime = TimeSpan.FromSeconds(40);
     private static readonly TimeSpan _lookEvery = TimeSpan.FromMilliseconds(400);
 
     private readonly IConnectedApps _apps;
+    private readonly DownloadPace _pace;
     private readonly ConcurrentDictionary<MediaRequestKind, (DateTime Date, Task<Activity> Activity)> _activity = new();
 
-    public MediaDownloader(IConnectedApps apps)
+    public MediaDownloader(IConnectedApps apps, TimeProvider timeProvider)
     {
         _apps = apps;
+        _pace = new DownloadPace(timeProvider);
+        Qualities = new MediaQualities(apps);
     }
+
+    public MediaQualities Qualities { get; }
 
     public static ConnectedAppKind AppFor(MediaRequestKind kind) => kind == MediaRequestKind.Movie ? ConnectedAppKind.Radarr : ConnectedAppKind.Sonarr;
 
     public bool IsSet(MediaRequestKind kind) => _apps.IsSet(AppFor(kind));
 
     public void Forget() => _activity.Clear();
+
+    public void Dispose() => Qualities.Dispose();
 
     public async Task<IReadOnlyList<FoundMedia>> SearchAsync(MediaRequestKind kind, string term, CancellationToken cancellationToken)
     {
@@ -75,12 +85,12 @@ internal sealed class MediaDownloader
     }
 
     // Has it looked for and downloaded, also when the app knows it but was told not to care about it.
-    public async Task<MediaChange> GetAsync(MediaRequestKind kind, int externalId, IReadOnlyList<int>? seasons, bool wantsNewEpisodes, CancellationToken cancellationToken)
+    public async Task<MediaChange> GetAsync(MediaRequestKind kind, int externalId, IReadOnlyList<int>? seasons, bool wantsNewEpisodes, MediaQuality? quality, bool replacesFile, CancellationToken cancellationToken)
     {
         _activity.TryRemove(kind, out _);
         if (await GetKnownAsync(kind, externalId, cancellationToken).ConfigureAwait(false) is { } known)
         {
-            return await TurnOnAsync(kind, known, seasons, wantsNewEpisodes, cancellationToken).ConfigureAwait(false);
+            return await TurnOnAsync(kind, known, seasons, wantsNewEpisodes, quality, replacesFile, cancellationToken).ConfigureAwait(false);
         }
 
         var app = AppFor(kind);
@@ -88,7 +98,9 @@ internal sealed class MediaDownloader
         var json = await LookUpAsync(kind, externalId, cancellationToken).ConfigureAwait(false)
             ?? throw new ConnectedAppException(ConnectedAppState.Error, app + " no longer knows this title");
         var options = _apps.Options.Get(app);
-        json["qualityProfileId"] = options.QualityProfileId ?? await GetFirstAsync(app, "/api/v3/qualityprofile", i => ReadInt(i["id"]), "quality profile", cancellationToken).ConfigureAwait(false);
+        json["qualityProfileId"] = quality is { } wanted
+            ? (await Qualities.EnsureAsync(app, wanted, replacesFile, cancellationToken).ConfigureAwait(false)).Id
+            : options.QualityProfileId ?? await GetFirstAsync(app, "/api/v3/qualityprofile", i => ReadInt(i["id"]), "quality profile", cancellationToken).ConfigureAwait(false);
         json["rootFolderPath"] = string.IsNullOrEmpty(options.RootFolder)
             ? await GetFirstAsync(app, "/api/v3/rootfolder", i => i["path"]!.ToString(), "folder", cancellationToken).ConfigureAwait(false)
             : options.RootFolder;
@@ -216,7 +228,7 @@ internal sealed class MediaDownloader
             return;
         }
 
-        if (problem is MediaRequestProblem.DownloadFailed or MediaRequestProblem.Stalled)
+        if (problem is MediaRequestProblem.DownloadFailed or MediaRequestProblem.Stalled or MediaRequestProblem.Slow)
         {
             // Another one has to be found, so this one goes on the list of those that don't work
             var broken = (await GetQueueAsync(kind, _shortTimeout, cancellationToken).ConfigureAwait(false))
@@ -232,6 +244,31 @@ internal sealed class MediaDownloader
         await LookForAsync(kind, known, seasons, cancellationToken).ConfigureAwait(false);
     }
 
+    // Gets what the search sites have right now. This can take a minute.
+    public async Task<IReadOnlyList<MediaCopy>> GetCopiesAsync(MediaRequestKind kind, KnownMedia known, int? season, CancellationToken cancellationToken)
+    {
+        var path = kind == MediaRequestKind.Movie ? Invariant($"/api/v3/release?movieId={known.AppId}") : Invariant($"/api/v3/release?seriesId={known.AppId}&seasonNumber={season ?? 1}");
+        return MediaCopy.Read(await _apps.SendAsync<JsonArray>(AppFor(kind), HttpMethod.Get, path, null, _copiesTimeout, cancellationToken).ConfigureAwait(false));
+    }
+
+    // Goes on with slow downloads, because there is nothing better.
+    public void Keep(IReadOnlyList<string> downloadIds)
+    {
+        foreach (var id in downloadIds)
+        {
+            _pace.Keep(id);
+        }
+    }
+
+    // Asks later whether there is another copy, because nobody could say.
+    public void Postpone(IReadOnlyList<string> downloadIds)
+    {
+        foreach (var id in downloadIds)
+        {
+            _pace.Postpone(id);
+        }
+    }
+
     // Gets how far something is.
     public async Task<MediaStatus> GetStatusAsync(MediaRequestKind kind, KnownMedia known, IReadOnlyList<int>? seasons, DateTime searched, CancellationToken cancellationToken)
     {
@@ -242,7 +279,8 @@ internal sealed class MediaDownloader
             known.GetWanted(seasons, false),
             activity.Queue.Where(i => IsWanted(kind, i, known.AppId, seasons)).ToList(),
             activity.Searching.Contains(known.AppId),
-            searched);
+            searched,
+            _pace.Get);
         if (status.Problem != MediaRequestProblem.NothingFound)
         {
             return status;
@@ -299,12 +337,19 @@ internal sealed class MediaDownloader
             ? ReadInt(record["movieId"]) == appId
             : ReadInt(record["seriesId"]) == appId && (seasons is null || seasons.Contains(ReadInt(record["seasonNumber"])));
 
-    private async Task<MediaChange> TurnOnAsync(MediaRequestKind kind, KnownMedia known, IReadOnlyList<int>? seasons, bool wantsNewEpisodes, CancellationToken cancellationToken)
+    private async Task<MediaChange> TurnOnAsync(MediaRequestKind kind, KnownMedia known, IReadOnlyList<int>? seasons, bool wantsNewEpisodes, MediaQuality? quality, bool replacesFile, CancellationToken cancellationToken)
     {
         var isMovie = kind == MediaRequestKind.Movie;
-        if (isMovie && known.HasFile)
+        if (isMovie && known.HasFile && !replacesFile)
         {
             return new MediaChange(known.AppId, false, false, false, []);
+        }
+
+        var profile = quality is { } wanted ? await Qualities.EnsureAsync(AppFor(kind), wanted, replacesFile, cancellationToken).ConfigureAwait(false) : null;
+        var isOtherQuality = profile is not null && profile.Id != known.ProfileId;
+        if (isOtherQuality)
+        {
+            known.Json["qualityProfileId"] = profile!.Id;
         }
 
         var wasWatched = known.IsWatched;
@@ -330,14 +375,36 @@ internal sealed class MediaDownloader
             known.Json["monitorNewItems"] = "all";
         }
 
-        if (!wasWatched || turnedOn.Count > 0 || turnsOnNew)
+        if (!wasWatched || turnedOn.Count > 0 || turnsOnNew || isOtherQuality)
         {
             known.Json["monitored"] = true;
             await _apps.SendAsync<JsonNode>(AppFor(kind), HttpMethod.Put, Invariant($"/api/v3/{(isMovie ? "movie" : "series")}/{known.AppId}"), known.Json, null, cancellationToken).ConfigureAwait(false);
         }
 
+        if (isOtherQuality && await DropOthersAsync(kind, known.AppId, profile!, cancellationToken).ConfigureAwait(false) is { Count: > 0 } dropped && !isMovie)
+        {
+            // Those seasons were on their way for others, who still want them
+            seasons = seasons?.Union(dropped).ToList();
+        }
+
         await LookForAsync(kind, known, seasons, cancellationToken).ConfigureAwait(false);
         return new MediaChange(known.AppId, false, !wasWatched, turnsOnNew, turnedOn, wasWatched || isMovie ? null : markedBefore);
+    }
+
+    // Stops what comes in a quality that is not wanted any more. Gets the seasons that were in it.
+    private async Task<IReadOnlyList<int>> DropOthersAsync(MediaRequestKind kind, int appId, MediaQualities.Profile profile, CancellationToken cancellationToken)
+    {
+        var others = (await GetQueueAsync(kind, _shortTimeout, cancellationToken).ConfigureAwait(false))
+            .Where(i => IsWanted(kind, i, appId, null) && MediaQualities.Of(i["quality"]?["quality"]) is { } its && !profile.Allowed.Contains(its))
+            .Where(i => i["trackedDownloadState"]?.ToString() is not ("importing" or "imported"))
+            .ToList();
+        if (others.Count > 0)
+        {
+            var ids = new JsonArray([.. others.Select(i => JsonValue.Create(ReadInt(i["id"])))]);
+            await _apps.SendAsync<JsonNode>(AppFor(kind), HttpMethod.Delete, "/api/v3/queue/bulk?removeFromClient=true&blocklist=false&skipRedownload=true", new JsonObject { ["ids"] = ids }, null, cancellationToken).ConfigureAwait(false);
+        }
+
+        return others.Select(i => ReadInt(i["seasonNumber"])).Where(i => i > 0).Distinct().ToList();
     }
 
     private async Task LookForAsync(MediaRequestKind kind, KnownMedia known, IReadOnlyList<int>? seasons, CancellationToken cancellationToken)
@@ -439,6 +506,16 @@ internal sealed class MediaDownloader
             .Where(i => IsRunning(i) && i["name"]?.ToString() is "MoviesSearch" or "SeriesSearch" or "SeasonSearch")
             .SelectMany(GetMediaIds)
             .ToHashSet();
+        _pace.Note(app.ToString(), queue
+            .Where(i => i["downloadId"] is not null)
+            .GroupBy(i => i["downloadId"]!.ToString())
+            .ToDictionary(i => i.Key, i => (i.Max(part => ReadDouble(part["sizeleft"])), i.Any(part => part["status"]?.ToString() is "downloading" or "warning")), StringComparer.Ordinal));
+        if (queue.Any(i => i["status"]?.ToString() == "downloading"))
+        {
+            // The app itself only looks every minute or so, which is too seldom for somebody who watches the percentage
+            await CommandAsync(app, new JsonObject { ["name"] = "RefreshMonitoredDownloads" }, CancellationToken.None).ConfigureAwait(false);
+        }
+
         var trouble = (health ?? [])
             .OfType<JsonObject>()
             .Where(i => i["source"]?.ToString() is { } source && (source.StartsWith("Indexer", StringComparison.Ordinal) || source.StartsWith("DownloadClient", StringComparison.Ordinal)))
