@@ -83,4 +83,9 @@ public class WatchGroupDto
     /// Gets or sets how many titles the group is choosing from.
     /// </summary>
     public int SuggestionCount { get; set; }
+
+    /// <summary>
+    /// Gets or sets when the group meets next, or null.
+    /// </summary>
+    public WatchPlanDto? Plan { get; set; }
 }

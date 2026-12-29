@@ -69,6 +69,11 @@ public record NotificationDetails
     public MediaRequestProblem? Problem { get; init; }
 
     /// <summary>
+    /// Gets when a group meets, in UTC.
+    /// </summary>
+    public DateTime? StartsAt { get; init; }
+
+    /// <summary>
     /// Gets the last chat message.
     /// </summary>
     public string? Text { get; init; }

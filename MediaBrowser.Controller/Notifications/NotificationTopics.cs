@@ -38,6 +38,21 @@ public static class NotificationTopics
     public static string Choice(Guid groupId) => Name("choice", groupId);
 
     /// <summary>
+    /// When a group meets.
+    /// </summary>
+    /// <param name="groupId">The id of the group.</param>
+    /// <returns>The topic.</returns>
+    public static string Plan(Guid groupId) => Name("plan", groupId);
+
+    /// <summary>
+    /// Whether somebody comes when a group meets.
+    /// </summary>
+    /// <param name="groupId">The id of the group.</param>
+    /// <param name="userId">The id of who answered.</param>
+    /// <returns>The topic.</returns>
+    public static string Answer(Guid groupId, Guid userId) => string.Create(CultureInfo.InvariantCulture, $"{Name("answer", groupId)}:{userId:N}");
+
+    /// <summary>
     /// A friendship.
     /// </summary>
     /// <param name="userId">The id of the other one.</param>

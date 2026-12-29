@@ -118,13 +118,8 @@ public partial class WatchTogetherManager : BackgroundService, IWatchTogetherMan
         var context = await _dbProvider.CreateDbContextAsync().ConfigureAwait(false);
         await using (context.ConfigureAwait(false))
         {
-            var groups = await context.WatchGroups
+            var groups = await WithDetails(context.WatchGroups)
                 .AsNoTracking()
-                .Include(group => group.Members)
-                .Include(group => group.Links)
-                .Include(group => group.Invitations)
-                .Include(group => group.Suggestions)
-                .AsSplitQuery()
                 .Where(group => group.Members.Any(member => member.UserId.Equals(userId)))
                 .OrderByDescending(group => group.DateLastActivity)
                 .ToListAsync()
@@ -153,11 +148,7 @@ public partial class WatchTogetherManager : BackgroundService, IWatchTogetherMan
             var people = GetAllowed(userId, otherUserIds);
             var everyone = people.Append(userId).ToHashSet();
 
-            var mine = await context.WatchGroups
-                .Include(group => group.Members)
-                .Include(group => group.Links)
-                .Include(group => group.Invitations)
-                .AsSplitQuery()
+            var mine = await WithDetails(context.WatchGroups)
                 .Where(group => group.Members.Any(member => member.UserId.Equals(userId)))
                 .ToListAsync()
                 .ConfigureAwait(false);
@@ -247,10 +238,18 @@ public partial class WatchTogetherManager : BackgroundService, IWatchTogetherMan
             _notifications.Withdraw(NotificationTopics.Chat(groupId), [userId], true);
             _notifications.Withdraw(NotificationTopics.Joined(groupId), [userId], true);
             _notifications.Withdraw(NotificationTopics.Choice(groupId), [userId], true);
+            _notifications.Withdraw(NotificationTopics.Plan(groupId), [userId], true);
             ForgetVotes(context, group, userId);
+            if (group.Plan?.Answers.FirstOrDefault(answer => answer.UserId.Equals(userId)) is { } answer)
+            {
+                context.WatchPlanAnswers.Remove(answer);
+            }
+
             // Nobody can watch together alone, but whoever still watches is not thrown out
             if (!group.Members.Any(member => member.IsJoined) || (group.Members.Count == 1 && _syncPlayManager.GetWatchGroup(groupId) is null))
             {
+                // Whoever is left would wait for nobody
+                CancelPlan(context, group, userId);
                 context.WatchGroups.Remove(group);
                 _notifications.Withdraw(NotificationTopics.Group(groupId), null, true);
                 _notifications.Withdraw(NotificationTopics.Chat(groupId), null, true);
@@ -427,12 +426,15 @@ public partial class WatchTogetherManager : BackgroundService, IWatchTogetherMan
     {
         _syncPlayManager.WatchGroupChanged -= OnWatchGroupChanged;
         _writeLock.Dispose();
+        _planSignal.Dispose();
         base.Dispose();
         GC.SuppressFinalize(this);
     }
 
     /// <inheritdoc />
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) => Task.WhenAll(SaveChangesAsync(stoppingToken), RunPlansAsync(stoppingToken));
+
+    private async Task SaveChangesAsync(CancellationToken stoppingToken)
     {
         await foreach (var snapshot in _changes.Reader.ReadAllAsync(stoppingToken).ConfigureAwait(false))
         {
@@ -529,6 +531,9 @@ public partial class WatchTogetherManager : BackgroundService, IWatchTogetherMan
         {
             var group = await context.WatchGroups
                 .Include(i => i.Members)
+                .Include(i => i.Links)
+                .Include(i => i.Plan)
+                .AsSplitQuery()
                 .FirstOrDefaultAsync(i => i.Id.Equals(snapshot.GroupId))
                 .ConfigureAwait(false);
             if (group is null)
@@ -545,6 +550,7 @@ public partial class WatchTogetherManager : BackgroundService, IWatchTogetherMan
                 group.PositionTicks = snapshot.PositionTicks;
                 group.IsPlaying = snapshot.IsPlaying;
                 group.DateLastActivity = DateTime.UtcNow;
+                FinishPlan(context, group, snapshot.Queue);
                 await context.SaveChangesAsync().ConfigureAwait(false);
             }
 
@@ -579,13 +585,7 @@ public partial class WatchTogetherManager : BackgroundService, IWatchTogetherMan
     private Task<bool> ChangeAsync(Guid userId, Guid groupId, bool onlyJoined, Action<JellyfinDbContext, WatchGroup, WatchGroupMember> change)
         => WriteAsync(async context =>
         {
-            var group = await context.WatchGroups
-                .Include(i => i.Members)
-                .Include(i => i.Links)
-                .Include(i => i.Invitations)
-                .Include(i => i.Suggestions)
-                .ThenInclude(i => i.Votes)
-                .AsSplitQuery()
+            var group = await WithDetails(context.WatchGroups)
                 .FirstOrDefaultAsync(i => i.Id.Equals(groupId))
                 .ConfigureAwait(false);
             var me = group?.Members.FirstOrDefault(member => member.UserId.Equals(userId));
@@ -705,6 +705,7 @@ public partial class WatchTogetherManager : BackgroundService, IWatchTogetherMan
             IsJoined = me is { IsJoined: true },
             HasInvitation = me is { IsJoined: true } && group.Invitations.Any(invitation => invitation.DateExpires > Now),
             InvitedBy = me?.InvitedBy is { } inviter ? GetName(inviter) : null,
+            Plan = me is null ? null : ToPlanDto(group, userId),
             SuggestionCount = me is { IsJoined: true } ? group.Suggestions.Count(suggestion => ToDto(suggestion, userId) is not null) : 0,
             Members = group.Members
                 .OrderBy(member => member.Color)

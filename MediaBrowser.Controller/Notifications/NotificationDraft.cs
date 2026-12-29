@@ -45,4 +45,9 @@ public record NotificationDraft
     /// Gets a value indicating whether it is counted together with what is not read yet about the same.
     /// </summary>
     public bool AddsUp { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether it is sent in quiet hours too. Only for what the person said yes to.
+    /// </summary>
+    public bool IsExpected { get; init; }
 }

@@ -32,6 +32,7 @@ internal static class NotificationRules
     private static readonly NotificationChoice[] _defaults =
     [
         new(NotificationKind.Group, true, true),
+        new(NotificationKind.Plan, true, true),
         new(NotificationKind.Request, true, true),
         new(NotificationKind.NewEpisode, true, true),
         new(NotificationKind.Friend, true, true),

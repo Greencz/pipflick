@@ -232,4 +232,31 @@ public interface IWatchTogetherManager
     /// <param name="groupId">The id of the group.</param>
     /// <returns>Whether the user is in the group.</returns>
     Task<bool> FinishChoiceAsync(Guid userId, Guid groupId);
+
+    /// <summary>
+    /// Plans when a group meets, or changes that. The others are told, and reminded shortly before.
+    /// </summary>
+    /// <param name="userId">The id of the user.</param>
+    /// <param name="groupId">The id of the group.</param>
+    /// <param name="startsAt">When it starts.</param>
+    /// <param name="pick">What to watch, or null to choose until then.</param>
+    /// <returns>What became of it.</returns>
+    Task<WatchPlanResult> SetPlanAsync(Guid userId, Guid groupId, DateTime startsAt, WatchPickRequest? pick);
+
+    /// <summary>
+    /// Calls the plan of a group off. The others are told.
+    /// </summary>
+    /// <param name="userId">The id of the user.</param>
+    /// <param name="groupId">The id of the group.</param>
+    /// <returns>Whether there was a plan.</returns>
+    Task<bool> CancelPlanAsync(Guid userId, Guid groupId);
+
+    /// <summary>
+    /// Says whether a user comes. Whoever comes joins the group.
+    /// </summary>
+    /// <param name="userId">The id of the user.</param>
+    /// <param name="groupId">The id of the group.</param>
+    /// <param name="isComing">Whether they come.</param>
+    /// <returns>Whether there is a plan.</returns>
+    Task<bool> AnswerPlanAsync(Guid userId, Guid groupId, bool isComing);
 }

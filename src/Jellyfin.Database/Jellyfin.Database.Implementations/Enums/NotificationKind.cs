@@ -43,5 +43,10 @@ public enum NotificationKind
     /// <summary>
     /// The disk is nearly full. Only for administrators.
     /// </summary>
-    AdminDisk = 7
+    AdminDisk = 7,
+
+    /// <summary>
+    /// When a group meets to watch something.
+    /// </summary>
+    Plan = 8
 }

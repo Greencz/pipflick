@@ -82,4 +82,9 @@ public class WatchGroup
     /// Gets what the members want to watch next.
     /// </summary>
     public ICollection<WatchGroupSuggestion> Suggestions { get; } = [];
+
+    /// <summary>
+    /// Gets or sets when the group meets next, or null.
+    /// </summary>
+    public WatchPlan? Plan { get; set; }
 }

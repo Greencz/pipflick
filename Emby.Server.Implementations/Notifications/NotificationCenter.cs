@@ -283,7 +283,7 @@ public sealed class NotificationCenter : BackgroundService, INotifications
         if (choice.Phone)
         {
             // An open app gets a moment to say that it showed it
-            _outbox.Put(userId, dto, choice.Bell, choice.Bell && HasOpenApp(userId));
+            _outbox.Put(userId, dto, choice.Bell, choice.Bell && HasOpenApp(userId), draft.IsExpected);
         }
     }
 

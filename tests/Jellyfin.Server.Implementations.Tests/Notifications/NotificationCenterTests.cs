@@ -223,6 +223,22 @@ public sealed class NotificationCenterTests : PushTestBase
     }
 
     [Fact]
+    public async Task QuietHours_LetThroughWhatSomebodySaidYesTo()
+    {
+        await AddPhone(Ben, zone: "Asia/Tokyo");
+        Clock.Advance(TimeSpan.FromHours(2));
+        var reminder = Draft(NotificationEvent.PlanSoon, Anna, Ben) with { Kind = NotificationKind.Plan };
+
+        await Add(reminder);
+        await _outbox.SendDueAsync();
+        Assert.Empty(Sent);
+
+        await Add(reminder with { IsExpected = true });
+        await _outbox.SendDueAsync();
+        Assert.Equal(NotificationEvent.PlanSoon, Assert.Single(Sent).Payload.Notification!.Event);
+    }
+
+    [Fact]
     public async Task SignedOutDevice_GetsNothing()
     {
         await AddPhone(Ben);

@@ -462,6 +462,65 @@ public class WatchTogetherController : BaseJellyfinApiController
         => Answer(await _watchTogetherManager.FinishChoiceAsync(User.GetUserId(), groupId).ConfigureAwait(false));
 
     /// <summary>
+    /// Plans when a group meets, or changes the plan it has.
+    /// </summary>
+    /// <param name="groupId">The id of the group.</param>
+    /// <param name="request">The time and the title.</param>
+    /// <response code="204">The others are told.</response>
+    /// <response code="400">The time is over or too far away, or this is not something to watch.</response>
+    /// <response code="404">The user is not in this group, or there is no such title for them.</response>
+    /// <response code="422">Somebody in the group may not watch it.</response>
+    /// <returns>A <see cref="NoContentResult"/>.</returns>
+    [HttpPost("Groups/{groupId}/Plan")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<ActionResult> PlanToWatch([FromRoute, Required] Guid groupId, [FromBody, Required] WatchTogetherPlanDto request)
+    {
+        var pick = request.Pick is null ? null : ToPick(request.Pick);
+        if (request.Pick is not null && pick is null)
+        {
+            return BadRequest();
+        }
+
+        return await _watchTogetherManager.SetPlanAsync(User.GetUserId(), groupId, request.StartsAt, pick).ConfigureAwait(false) switch
+        {
+            WatchPlanResult.Ok => NoContent(),
+            WatchPlanResult.BadTime => BadRequest(),
+            WatchPlanResult.NotForEverybody => UnprocessableEntity(),
+            _ => NotFound()
+        };
+    }
+
+    /// <summary>
+    /// Calls the plan of a group off.
+    /// </summary>
+    /// <param name="groupId">The id of the group.</param>
+    /// <response code="204">The others are told.</response>
+    /// <response code="404">There is no such plan for this user.</response>
+    /// <returns>A <see cref="NoContentResult"/>.</returns>
+    [HttpDelete("Groups/{groupId}/Plan")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult> CancelWatchPlan([FromRoute, Required] Guid groupId)
+        => Answer(await _watchTogetherManager.CancelPlanAsync(User.GetUserId(), groupId).ConfigureAwait(false));
+
+    /// <summary>
+    /// Says whether one comes. Whoever comes joins the group.
+    /// </summary>
+    /// <param name="groupId">The id of the group.</param>
+    /// <param name="request">Whether the user comes.</param>
+    /// <response code="204">Answer saved.</response>
+    /// <response code="404">There is no such plan for this user.</response>
+    /// <returns>A <see cref="NoContentResult"/>.</returns>
+    [HttpPost("Groups/{groupId}/Plan/Answer")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult> AnswerWatchPlan([FromRoute, Required] Guid groupId, [FromBody, Required] WatchTogetherAnswerDto request)
+        => Answer(await _watchTogetherManager.AnswerPlanAsync(User.GetUserId(), groupId, request.IsComing).ConfigureAwait(false));
+
+    /// <summary>
     /// Reads what somebody wants to watch, or gives null when it is not exactly one title or address.
     /// </summary>
     private static WatchPickRequest? ToPick(WatchTogetherPickDto request) => request switch

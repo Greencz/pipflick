@@ -94,5 +94,35 @@ public enum NotificationEvent
     /// <summary>
     /// A group started to choose what to watch.
     /// </summary>
-    ChoiceStarted = 17
+    ChoiceStarted = 17,
+
+    /// <summary>
+    /// Somebody wants to meet at a certain time.
+    /// </summary>
+    PlanMade = 18,
+
+    /// <summary>
+    /// The time or the title is another one now.
+    /// </summary>
+    PlanChanged = 19,
+
+    /// <summary>
+    /// The group does not meet after all.
+    /// </summary>
+    PlanCancelled = 20,
+
+    /// <summary>
+    /// It starts in a moment.
+    /// </summary>
+    PlanSoon = 21,
+
+    /// <summary>
+    /// Somebody comes.
+    /// </summary>
+    PlanAccepted = 22,
+
+    /// <summary>
+    /// Somebody does not come.
+    /// </summary>
+    PlanDeclined = 23
 }

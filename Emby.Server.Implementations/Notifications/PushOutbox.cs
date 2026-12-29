@@ -91,7 +91,8 @@ public sealed class PushOutbox : BackgroundService
     /// <param name="notification">What to send.</param>
     /// <param name="isInBell">Whether an open app shows it too.</param>
     /// <param name="hasOpenApp">Whether the person has the app open somewhere.</param>
-    internal void Put(Guid userId, NotificationDto notification, bool isInBell, bool hasOpenApp)
+    /// <param name="isExpected">Whether it is sent in quiet hours too.</param>
+    internal void Put(Guid userId, NotificationDto notification, bool isInBell, bool hasOpenApp, bool isExpected = false)
     {
         var now = _timeProvider.GetUtcNow();
         var key = (userId, notification.Tag);
@@ -108,7 +109,7 @@ public sealed class PushOutbox : BackgroundService
                 due = last + ChatPause;
             }
 
-            _waiting[key] = new Waiting(notification, isInBell, due);
+            _waiting[key] = new Waiting(notification, isInBell, due, isExpected);
         }
 
         _signal.Release();
@@ -158,7 +159,7 @@ public sealed class PushOutbox : BackgroundService
                 return;
             }
 
-            _waiting[(userId, tag)] = new Waiting(null, false, _timeProvider.GetUtcNow());
+            _waiting[(userId, tag)] = new Waiting(null, false, _timeProvider.GetUtcNow(), false);
         }
 
         _signal.Release();
@@ -209,7 +210,7 @@ public sealed class PushOutbox : BackgroundService
         => what switch
         {
             // Nobody needs to hear in the morning that a group started last night
-            NotificationEvent.GroupStarted => TimeSpan.FromMinutes(30),
+            NotificationEvent.GroupStarted or NotificationEvent.PlanSoon => TimeSpan.FromMinutes(30),
             NotificationEvent.GroupInvited or NotificationEvent.ChatMessage => TimeSpan.FromDays(1),
             _ => TimeSpan.FromDays(3)
         };
@@ -246,7 +247,11 @@ public sealed class PushOutbox : BackgroundService
 
         var now = _timeProvider.GetUtcNow();
         var notification = what.Notification;
-        var receivers = devices.Where(i => IsSignedIn(i) && (notification is null ? !PushAddress.IsApple(i.Endpoint) : !NotificationRules.IsQuiet(settings, notification.Kind, i.TimeZone, now))).ToList();
+        var receivers = devices
+            .Where(i => IsSignedIn(i) && (notification is null
+                ? !PushAddress.IsApple(i.Endpoint)
+                : what.IsExpected || !NotificationRules.IsQuiet(settings, notification.Kind, i.TimeZone, now)))
+            .ToList();
         if (receivers.Count == 0)
         {
             return;
@@ -265,7 +270,7 @@ public sealed class PushOutbox : BackgroundService
 
         foreach (var device in receivers)
         {
-            _sender.Queue(new PushJob(device, new PushPayload(tag, notification, what.IsInBell), notification?.Kind == NotificationKind.Group, GetKeepFor(notification?.Event)));
+            _sender.Queue(new PushJob(device, new PushPayload(tag, notification, what.IsInBell), notification?.Kind == NotificationKind.Group || notification?.Event == NotificationEvent.PlanSoon, GetKeepFor(notification?.Event)));
         }
     }
 
@@ -278,5 +283,6 @@ public sealed class PushOutbox : BackgroundService
     /// <param name="Notification">What to show, or null to take it back.</param>
     /// <param name="IsInBell">Whether an open app shows it too.</param>
     /// <param name="Due">When to send it.</param>
-    private sealed record Waiting(NotificationDto? Notification, bool IsInBell, DateTimeOffset Due);
+    /// <param name="IsExpected">Whether it is sent in quiet hours too.</param>
+    private sealed record Waiting(NotificationDto? Notification, bool IsInBell, DateTimeOffset Due, bool IsExpected);
 }
