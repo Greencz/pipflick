@@ -28,7 +28,7 @@ namespace Emby.Server.Implementations.SyncPlay;
 /// <summary>
 /// Keeps the groups of people who watch together in the database, and the live groups in step with them.
 /// </summary>
-public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
+public partial class WatchTogetherManager : BackgroundService, IWatchTogetherManager
 {
     /// <summary>
     /// Whoever is this far into something has seen it.
@@ -124,6 +124,7 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
                 .AsNoTracking()
                 .Include(group => group.Members)
                 .Include(group => group.Links)
+                .Include(group => group.Invitations)
                 .AsSplitQuery()
                 .Where(group => group.Members.Any(member => member.UserId.Equals(userId)))
                 .OrderByDescending(group => group.DateLastActivity)
@@ -156,6 +157,7 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
             var mine = await context.WatchGroups
                 .Include(group => group.Members)
                 .Include(group => group.Links)
+                .Include(group => group.Invitations)
                 .AsSplitQuery()
                 .Where(group => group.Members.Any(member => member.UserId.Equals(userId)))
                 .ToListAsync()
@@ -241,14 +243,17 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
         {
             group.Members.Remove(me);
             context.WatchGroupMembers.Remove(me);
+            context.WatchGroupInvitations.RemoveRange(group.Invitations.Where(invitation => invitation.CreatedBy.Equals(userId)).ToList());
             _notifications.Withdraw(NotificationTopics.Group(groupId), [userId], true);
             _notifications.Withdraw(NotificationTopics.Chat(groupId), [userId], true);
+            _notifications.Withdraw(NotificationTopics.Joined(groupId), [userId], true);
             // Nobody can watch together alone, but whoever still watches is not thrown out
             if (!group.Members.Any(member => member.IsJoined) || (group.Members.Count == 1 && _syncPlayManager.GetWatchGroup(groupId) is null))
             {
                 context.WatchGroups.Remove(group);
                 _notifications.Withdraw(NotificationTopics.Group(groupId), null, true);
                 _notifications.Withdraw(NotificationTopics.Chat(groupId), null, true);
+                _notifications.Withdraw(NotificationTopics.Joined(groupId), null, true);
             }
         });
 
@@ -576,6 +581,7 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
             var group = await context.WatchGroups
                 .Include(i => i.Members)
                 .Include(i => i.Links)
+                .Include(i => i.Invitations)
                 .AsSplitQuery()
                 .FirstOrDefaultAsync(i => i.Id.Equals(groupId))
                 .ConfigureAwait(false);
@@ -685,15 +691,17 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
 
     private WatchGroupDto ToDto(WatchGroup group, Guid userId)
     {
-        var me = group.Members.First(member => member.UserId.Equals(userId));
+        // Somebody who only opened an invitation is not in it yet
+        var me = group.Members.FirstOrDefault(member => member.UserId.Equals(userId));
         var live = _syncPlayManager.GetWatchGroup(group.Id);
         var dto = new WatchGroupDto
         {
             Id = group.Id,
             Name = group.Name,
             BehindMode = group.BehindMode,
-            IsJoined = me.IsJoined,
-            InvitedBy = me.InvitedBy is { } inviter ? GetName(inviter) : null,
+            IsJoined = me is { IsJoined: true },
+            HasInvitation = me is { IsJoined: true } && group.Invitations.Any(invitation => invitation.DateExpires > Now),
+            InvitedBy = me?.InvitedBy is { } inviter ? GetName(inviter) : null,
             Members = group.Members
                 .OrderBy(member => member.Color)
                 .Select(member => new WatchGroupMemberDto

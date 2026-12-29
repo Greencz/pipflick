@@ -73,4 +73,9 @@ public class WatchGroupDto
     /// Gets or sets a value indicating whether the item is an address from the internet, not something from the library.
     /// </summary>
     public bool IsLink { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether an invitation with a code to this group still works.
+    /// </summary>
+    public bool HasInvitation { get; set; }
 }

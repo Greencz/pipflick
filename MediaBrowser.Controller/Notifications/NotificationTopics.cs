@@ -24,6 +24,13 @@ public static class NotificationTopics
     public static string Chat(Guid groupId) => Name("chat", groupId);
 
     /// <summary>
+    /// Who came into a group with an invitation.
+    /// </summary>
+    /// <param name="groupId">The id of the group.</param>
+    /// <returns>The topic.</returns>
+    public static string Joined(Guid groupId) => Name("joined", groupId);
+
+    /// <summary>
     /// A friendship.
     /// </summary>
     /// <param name="userId">The id of the other one.</param>

@@ -84,5 +84,10 @@ public enum NotificationEvent
     /// <summary>
     /// A friend put something on a shared list.
     /// </summary>
-    ListAdded = 15
+    ListAdded = 15,
+
+    /// <summary>
+    /// Somebody came into a group with your invitation.
+    /// </summary>
+    GroupJoined = 16
 }

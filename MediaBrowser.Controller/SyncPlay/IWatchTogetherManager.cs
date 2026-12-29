@@ -130,4 +130,45 @@ public interface IWatchTogetherManager
     /// <param name="runTimeTicks">The running time.</param>
     /// <returns>Whether the user is in the group.</returns>
     Task<bool> SetLinkRunTimeAsync(Guid userId, Guid groupId, Guid linkId, long runTimeTicks);
+
+    /// <summary>
+    /// Gets the invitations to a group that still work.
+    /// </summary>
+    /// <param name="userId">The id of the user who asks.</param>
+    /// <param name="groupId">The id of the group.</param>
+    /// <returns>The invitations, oldest first, or <c>null</c> if the user is not in the group.</returns>
+    Task<IReadOnlyList<WatchInvitationDto>?> GetInvitationsAsync(Guid userId, Guid groupId);
+
+    /// <summary>
+    /// Makes an invitation with a code. Everybody with an account who has the code can join the group with it.
+    /// </summary>
+    /// <param name="userId">The id of the user who invites.</param>
+    /// <param name="groupId">The id of the group.</param>
+    /// <returns>The invitation. <see cref="WatchInvitationResult.NotValid"/> if the user is not in the group.</returns>
+    Task<(WatchInvitationResult Result, WatchNewInvitationDto? Invitation)> CreateInvitationAsync(Guid userId, Guid groupId);
+
+    /// <summary>
+    /// Switches an invitation off. Everybody in the group can do that.
+    /// </summary>
+    /// <param name="userId">The id of the user.</param>
+    /// <param name="groupId">The id of the group.</param>
+    /// <param name="invitationId">The id of the invitation.</param>
+    /// <returns>Whether there was such an invitation and the user is in the group.</returns>
+    Task<bool> RemoveInvitationAsync(Guid userId, Guid groupId, Guid invitationId);
+
+    /// <summary>
+    /// Tells what an invitation is about, without joining.
+    /// </summary>
+    /// <param name="userId">The id of the user who got it.</param>
+    /// <param name="code">The code.</param>
+    /// <returns>What it is about, if it works.</returns>
+    Task<(WatchInvitationResult Result, WatchInvitationPreviewDto? Preview)> OpenInvitationAsync(Guid userId, string? code);
+
+    /// <summary>
+    /// Joins a group with an invitation. Nobody becomes a friend of anybody by that.
+    /// </summary>
+    /// <param name="userId">The id of the user who got it.</param>
+    /// <param name="code">The code.</param>
+    /// <returns>The group, if it worked.</returns>
+    Task<(WatchInvitationResult Result, WatchGroupDto? Group)> JoinInvitationAsync(Guid userId, string? code);
 }

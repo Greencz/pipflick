@@ -114,6 +114,11 @@ public class JellyfinDbContext(DbContextOptions<JellyfinDbContext> options, ILog
     public DbSet<WatchGroupLink> WatchGroupLinks => Set<WatchGroupLink>();
 
     /// <summary>
+    /// Gets the <see cref="DbSet{TEntity}"/> containing the invitations to groups.
+    /// </summary>
+    public DbSet<WatchGroupInvitation> WatchGroupInvitations => Set<WatchGroupInvitation>();
+
+    /// <summary>
     /// Gets the <see cref="DbSet{TEntity}"/> containing what people watched.
     /// </summary>
     public DbSet<PlaybackHistory> PlaybackHistory => Set<PlaybackHistory>();

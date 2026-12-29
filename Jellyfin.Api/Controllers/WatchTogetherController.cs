@@ -250,5 +250,97 @@ public class WatchTogetherController : BaseJellyfinApiController
     public async Task<ActionResult> SetWatchLinkRunTime([FromRoute, Required] Guid groupId, [FromRoute, Required] Guid linkId, [FromBody, Required] WatchTogetherRunTimeDto request)
         => Answer(await _watchTogetherManager.SetLinkRunTimeAsync(User.GetUserId(), groupId, linkId, request.RunTimeTicks).ConfigureAwait(false));
 
+    /// <summary>
+    /// Gets the invitations to a group that still work. Their codes are not known any more.
+    /// </summary>
+    /// <param name="groupId">The id of the group.</param>
+    /// <response code="200">Invitations returned.</response>
+    /// <response code="404">You are not in such a group.</response>
+    /// <returns>The invitations, oldest first.</returns>
+    [HttpGet("Groups/{groupId}/Invitations")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<IEnumerable<WatchInvitationDto>>> GetWatchInvitations([FromRoute, Required] Guid groupId)
+        => await _watchTogetherManager.GetInvitationsAsync(User.GetUserId(), groupId).ConfigureAwait(false) is { } invitations
+            ? Ok(invitations.AsEnumerable())
+            : NotFound();
+
+    /// <summary>
+    /// Makes an invitation with a code, for people with an account who are not among your friends.
+    /// </summary>
+    /// <param name="groupId">The id of the group.</param>
+    /// <response code="200">Invitation made. Its code is only told this once.</response>
+    /// <response code="404">You are not in such a group.</response>
+    /// <response code="409">The group has too many invitations.</response>
+    /// <returns>The invitation with its code.</returns>
+    [HttpPost("Groups/{groupId}/Invitations")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<WatchNewInvitationDto>> CreateWatchInvitation([FromRoute, Required] Guid groupId)
+    {
+        var (result, invitation) = await _watchTogetherManager.CreateInvitationAsync(User.GetUserId(), groupId).ConfigureAwait(false);
+        return result == WatchInvitationResult.Ok ? invitation! : Refuse(result);
+    }
+
+    /// <summary>
+    /// Switches an invitation off.
+    /// </summary>
+    /// <param name="groupId">The id of the group.</param>
+    /// <param name="invitationId">The id of the invitation.</param>
+    /// <response code="204">It does not work any more.</response>
+    /// <response code="404">There is no such invitation, or you are not in the group.</response>
+    /// <returns>A <see cref="NoContentResult"/>.</returns>
+    [HttpDelete("Groups/{groupId}/Invitations/{invitationId}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult> RemoveWatchInvitation([FromRoute, Required] Guid groupId, [FromRoute, Required] Guid invitationId)
+        => Answer(await _watchTogetherManager.RemoveInvitationAsync(User.GetUserId(), groupId, invitationId).ConfigureAwait(false));
+
+    /// <summary>
+    /// Tells what an invitation is about, without joining.
+    /// </summary>
+    /// <param name="request">The code.</param>
+    /// <response code="200">Invitation returned.</response>
+    /// <response code="404">It does not work, for whatever reason.</response>
+    /// <response code="429">Too many wrong codes.</response>
+    /// <returns>Who invites to what.</returns>
+    [HttpPost("Invitations/Open")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    public async Task<ActionResult<WatchInvitationPreviewDto>> OpenWatchInvitation([FromBody, Required] WatchTogetherInvitationDto request)
+    {
+        var (result, preview) = await _watchTogetherManager.OpenInvitationAsync(User.GetUserId(), request.Code).ConfigureAwait(false);
+        return result == WatchInvitationResult.Ok ? preview! : Refuse(result);
+    }
+
+    /// <summary>
+    /// Joins a group with an invitation.
+    /// </summary>
+    /// <param name="request">The code.</param>
+    /// <response code="200">You are in the group.</response>
+    /// <response code="404">It does not work, for whatever reason.</response>
+    /// <response code="409">You may not see what the group is watching.</response>
+    /// <response code="429">Too many wrong codes.</response>
+    /// <returns>The group.</returns>
+    [HttpPost("Invitations/Join")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    public async Task<ActionResult<WatchGroupDto>> JoinWatchInvitation([FromBody, Required] WatchTogetherInvitationDto request)
+    {
+        var (result, group) = await _watchTogetherManager.JoinInvitationAsync(User.GetUserId(), request.Code).ConfigureAwait(false);
+        return result == WatchInvitationResult.Ok ? group! : Refuse(result);
+    }
+
+    private ActionResult Refuse(WatchInvitationResult result) => result switch
+    {
+        WatchInvitationResult.TooManyTries => StatusCode(StatusCodes.Status429TooManyRequests),
+        WatchInvitationResult.NoAccess or WatchInvitationResult.TooMany => Conflict(),
+        _ => NotFound()
+    };
+
     private ActionResult Answer(bool found) => found ? NoContent() : NotFound();
 }

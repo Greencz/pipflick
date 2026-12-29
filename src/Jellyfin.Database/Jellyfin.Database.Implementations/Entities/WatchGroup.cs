@@ -72,4 +72,9 @@ public class WatchGroup
     /// Gets the addresses the group can play.
     /// </summary>
     public ICollection<WatchGroupLink> Links { get; } = [];
+
+    /// <summary>
+    /// Gets the invitations with a code.
+    /// </summary>
+    public ICollection<WatchGroupInvitation> Invitations { get; } = [];
 }
