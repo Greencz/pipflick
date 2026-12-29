@@ -358,6 +358,127 @@ public class WatchTogetherController : BaseJellyfinApiController
         };
     }
 
+    /// <summary>
+    /// Gets what a group votes about.
+    /// </summary>
+    /// <param name="groupId">The id of the group.</param>
+    /// <response code="200">Suggestions returned, without those the user may not see.</response>
+    /// <response code="404">The user is not in this group.</response>
+    /// <returns>The suggestions, the oldest first.</returns>
+    [HttpGet("Groups/{groupId}/Suggestions")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<IEnumerable<WatchSuggestionDto>>> GetWatchSuggestions([FromRoute, Required] Guid groupId)
+        => await _watchTogetherManager.GetSuggestionsAsync(User.GetUserId(), groupId).ConfigureAwait(false) is { } suggestions
+            ? Ok(suggestions.AsEnumerable())
+            : NotFound();
+
+    /// <summary>
+    /// Suggests something to watch, and votes for it.
+    /// </summary>
+    /// <param name="groupId">The id of the group.</param>
+    /// <param name="request">A title from the library, or an address.</param>
+    /// <response code="204">The group can vote about it.</response>
+    /// <response code="400">Neither a title nor an address that can be watched.</response>
+    /// <response code="404">The user is not in this group, or there is no such title for them.</response>
+    /// <response code="409">The user suggested as many as one person can.</response>
+    /// <response code="422">Somebody in the group may not watch it.</response>
+    /// <returns>A <see cref="NoContentResult"/>.</returns>
+    [HttpPost("Groups/{groupId}/Suggestions")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<ActionResult> SuggestToWatch([FromRoute, Required] Guid groupId, [FromBody, Required] WatchTogetherPickDto request)
+        => ToPick(request) is { } pick
+            ? Refuse(await _watchTogetherManager.SuggestAsync(User.GetUserId(), groupId, pick).ConfigureAwait(false))
+            : BadRequest();
+
+    /// <summary>
+    /// Takes one's own suggestion back.
+    /// </summary>
+    /// <param name="groupId">The id of the group.</param>
+    /// <param name="suggestionId">The id of the suggestion.</param>
+    /// <response code="204">Suggestion removed.</response>
+    /// <response code="404">There is no such suggestion of this user.</response>
+    /// <returns>A <see cref="NoContentResult"/>.</returns>
+    [HttpDelete("Groups/{groupId}/Suggestions/{suggestionId}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult> RemoveWatchSuggestion([FromRoute, Required] Guid groupId, [FromRoute, Required] Guid suggestionId)
+        => Answer(await _watchTogetherManager.RemoveSuggestionAsync(User.GetUserId(), groupId, suggestionId).ConfigureAwait(false));
+
+    /// <summary>
+    /// Says whether one would watch a suggestion.
+    /// </summary>
+    /// <param name="groupId">The id of the group.</param>
+    /// <param name="suggestionId">The id of the suggestion.</param>
+    /// <param name="request">Whether the user would watch it.</param>
+    /// <response code="204">Vote saved.</response>
+    /// <response code="404">There is no such suggestion for this user.</response>
+    /// <returns>A <see cref="NoContentResult"/>.</returns>
+    [HttpPost("Groups/{groupId}/Suggestions/{suggestionId}/Vote")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult> VoteForWatchSuggestion([FromRoute, Required] Guid groupId, [FromRoute, Required] Guid suggestionId, [FromBody, Required] WatchTogetherVoteDto request)
+        => Answer(await _watchTogetherManager.VoteAsync(User.GetUserId(), groupId, suggestionId, request.IsWanted).ConfigureAwait(false));
+
+    /// <summary>
+    /// Ends the vote. With a tie, chance decides.
+    /// </summary>
+    /// <param name="groupId">The id of the group.</param>
+    /// <param name="request">What leads on the screen of the user.</param>
+    /// <response code="200">The winner returned.</response>
+    /// <response code="404">The user is not in this group.</response>
+    /// <response code="409">Something else leads by now.</response>
+    /// <returns>The winner.</returns>
+    [HttpPost("Groups/{groupId}/Suggestions/Decide")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<WatchPickDto>> DecideWhatToWatch([FromRoute, Required] Guid groupId, [FromBody, Required] WatchTogetherDecisionDto request)
+    {
+        var (isMember, winner) = await _watchTogetherManager.DecideAsync(User.GetUserId(), groupId, request.LeadingIds).ConfigureAwait(false);
+        if (winner is not null)
+        {
+            return winner;
+        }
+
+        return isMember ? Conflict() : NotFound();
+    }
+
+    /// <summary>
+    /// Clears the suggestions after the winner started.
+    /// </summary>
+    /// <param name="groupId">The id of the group.</param>
+    /// <response code="204">The next vote starts from nothing.</response>
+    /// <response code="404">The user is not in this group.</response>
+    /// <returns>A <see cref="NoContentResult"/>.</returns>
+    [HttpPost("Groups/{groupId}/Suggestions/Finish")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult> FinishWatchChoice([FromRoute, Required] Guid groupId)
+        => Answer(await _watchTogetherManager.FinishChoiceAsync(User.GetUserId(), groupId).ConfigureAwait(false));
+
+    /// <summary>
+    /// Reads what somebody wants to watch, or gives null when it is not exactly one title or address.
+    /// </summary>
+    private static WatchPickRequest? ToPick(WatchTogetherPickDto request) => request switch
+    {
+        { ItemId: { } itemId, Link: null } => new WatchPickRequest(itemId),
+        { ItemId: null, Link: { } link } when WatchLinkAddress.IsAllowed(link.Url) => new WatchPickRequest(null, link.Url, link.Kind, link.Title, link.RunTimeTicks),
+        _ => null
+    };
+
+    private ActionResult Refuse(WatchSuggestionResult result) => result switch
+    {
+        WatchSuggestionResult.Ok => NoContent(),
+        WatchSuggestionResult.NotForEverybody => UnprocessableEntity(),
+        WatchSuggestionResult.TooMany => Conflict(),
+        _ => NotFound()
+    };
+
     private ActionResult Refuse(WatchInvitationResult result) => result switch
     {
         WatchInvitationResult.TooManyTries => StatusCode(StatusCodes.Status429TooManyRequests),

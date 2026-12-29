@@ -130,7 +130,7 @@ public abstract class WatchGroupTestBase : SqliteDbTestFixture
     private Guid AddFilm(string name)
     {
         var id = Guid.NewGuid();
-        var item = new Mock<BaseItem> { CallBase = true };
+        var item = new Mock<Video> { CallBase = true };
         item.Object.Id = id;
         item.Object.Name = name;
         item.Object.RunTimeTicks = TimeSpan.FromHours(2).Ticks;

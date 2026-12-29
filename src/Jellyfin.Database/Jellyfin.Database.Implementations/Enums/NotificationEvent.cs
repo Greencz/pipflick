@@ -89,5 +89,10 @@ public enum NotificationEvent
     /// <summary>
     /// Somebody came into a group with your invitation.
     /// </summary>
-    GroupJoined = 16
+    GroupJoined = 16,
+
+    /// <summary>
+    /// A group started to choose what to watch.
+    /// </summary>
+    ChoiceStarted = 17
 }

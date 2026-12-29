@@ -31,6 +31,13 @@ public static class NotificationTopics
     public static string Joined(Guid groupId) => Name("joined", groupId);
 
     /// <summary>
+    /// What a group wants to watch next.
+    /// </summary>
+    /// <param name="groupId">The id of the group.</param>
+    /// <returns>The topic.</returns>
+    public static string Choice(Guid groupId) => Name("choice", groupId);
+
+    /// <summary>
     /// A friendship.
     /// </summary>
     /// <param name="userId">The id of the other one.</param>

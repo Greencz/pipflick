@@ -77,4 +77,9 @@ public class WatchGroup
     /// Gets the invitations with a code.
     /// </summary>
     public ICollection<WatchGroupInvitation> Invitations { get; } = [];
+
+    /// <summary>
+    /// Gets what the members want to watch next.
+    /// </summary>
+    public ICollection<WatchGroupSuggestion> Suggestions { get; } = [];
 }

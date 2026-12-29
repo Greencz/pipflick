@@ -78,4 +78,9 @@ public class WatchGroupDto
     /// Gets or sets a value indicating whether an invitation with a code to this group still works.
     /// </summary>
     public bool HasInvitation { get; set; }
+
+    /// <summary>
+    /// Gets or sets how many titles the group is choosing from.
+    /// </summary>
+    public int SuggestionCount { get; set; }
 }

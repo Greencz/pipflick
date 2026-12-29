@@ -8,8 +8,6 @@ using Jellyfin.Data;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Enums;
-using MediaBrowser.Controller.Entities;
-using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Notifications;
 using MediaBrowser.Controller.Session;
@@ -125,6 +123,7 @@ public partial class WatchTogetherManager : BackgroundService, IWatchTogetherMan
                 .Include(group => group.Members)
                 .Include(group => group.Links)
                 .Include(group => group.Invitations)
+                .Include(group => group.Suggestions)
                 .AsSplitQuery()
                 .Where(group => group.Members.Any(member => member.UserId.Equals(userId)))
                 .OrderByDescending(group => group.DateLastActivity)
@@ -247,6 +246,8 @@ public partial class WatchTogetherManager : BackgroundService, IWatchTogetherMan
             _notifications.Withdraw(NotificationTopics.Group(groupId), [userId], true);
             _notifications.Withdraw(NotificationTopics.Chat(groupId), [userId], true);
             _notifications.Withdraw(NotificationTopics.Joined(groupId), [userId], true);
+            _notifications.Withdraw(NotificationTopics.Choice(groupId), [userId], true);
+            ForgetVotes(context, group, userId);
             // Nobody can watch together alone, but whoever still watches is not thrown out
             if (!group.Members.Any(member => member.IsJoined) || (group.Members.Count == 1 && _syncPlayManager.GetWatchGroup(groupId) is null))
             {
@@ -254,6 +255,7 @@ public partial class WatchTogetherManager : BackgroundService, IWatchTogetherMan
                 _notifications.Withdraw(NotificationTopics.Group(groupId), null, true);
                 _notifications.Withdraw(NotificationTopics.Chat(groupId), null, true);
                 _notifications.Withdraw(NotificationTopics.Joined(groupId), null, true);
+                _notifications.Withdraw(NotificationTopics.Choice(groupId), null, true);
             }
         });
 
@@ -355,7 +357,6 @@ public partial class WatchTogetherManager : BackgroundService, IWatchTogetherMan
             throw new ArgumentException("This is not an address that can be watched.", nameof(url));
         }
 
-        var name = string.IsNullOrWhiteSpace(title) ? new Uri(url).Host : title.Trim();
         WatchGroupLink? link = null;
         await ChangeAsync(userId, groupId, true, (context, group, _) =>
         {
@@ -373,7 +374,7 @@ public partial class WatchTogetherManager : BackgroundService, IWatchTogetherMan
                 GroupId = groupId,
                 Url = url,
                 Kind = kind,
-                Title = name.Length > WatchGroupLink.MaxTitleLength ? name[..WatchGroupLink.MaxTitleLength] : name,
+                Title = GetLinkTitle(url, title),
                 RunTimeTicks = IsRunTime(runTimeTicks) ? runTimeTicks : null,
                 AddedBy = userId,
                 DateAdded = DateTime.UtcNow
@@ -582,6 +583,8 @@ public partial class WatchTogetherManager : BackgroundService, IWatchTogetherMan
                 .Include(i => i.Members)
                 .Include(i => i.Links)
                 .Include(i => i.Invitations)
+                .Include(i => i.Suggestions)
+                .ThenInclude(i => i.Votes)
                 .AsSplitQuery()
                 .FirstOrDefaultAsync(i => i.Id.Equals(groupId))
                 .ConfigureAwait(false);
@@ -702,6 +705,7 @@ public partial class WatchTogetherManager : BackgroundService, IWatchTogetherMan
             IsJoined = me is { IsJoined: true },
             HasInvitation = me is { IsJoined: true } && group.Invitations.Any(invitation => invitation.DateExpires > Now),
             InvitedBy = me?.InvitedBy is { } inviter ? GetName(inviter) : null,
+            SuggestionCount = me is { IsJoined: true } ? group.Suggestions.Count(suggestion => ToDto(suggestion, userId) is not null) : 0,
             Members = group.Members
                 .OrderBy(member => member.Color)
                 .Select(member => new WatchGroupMemberDto
@@ -756,7 +760,7 @@ public partial class WatchTogetherManager : BackgroundService, IWatchTogetherMan
         }
 
         dto.ItemId = item.Id;
-        dto.ItemName = item is Episode episode ? $"{episode.SeriesName}: {episode.Name}" : item.Name;
+        dto.ItemName = GetItemName(item);
         dto.PositionTicks = position;
         dto.RunTimeTicks = item.RunTimeTicks ?? 0;
         dto.IsLive = isLive;

@@ -179,4 +179,57 @@ public interface IWatchTogetherManager
     /// <param name="reaction">The reaction.</param>
     /// <returns>What became of it.</returns>
     Task<WatchReactionResult> SendReactionAsync(SessionInfo session, WatchReaction reaction);
+
+    /// <summary>
+    /// Gets what a group votes about, as far as a user may see it.
+    /// </summary>
+    /// <param name="userId">The id of the user.</param>
+    /// <param name="groupId">The id of the group.</param>
+    /// <returns>The suggestions, the oldest first, or null if the user is not in the group.</returns>
+    Task<IReadOnlyList<WatchSuggestionDto>?> GetSuggestionsAsync(Guid userId, Guid groupId);
+
+    /// <summary>
+    /// Suggests something to watch. Whoever suggests it also votes for it.
+    /// </summary>
+    /// <param name="userId">The id of the user.</param>
+    /// <param name="groupId">The id of the group.</param>
+    /// <param name="pick">What to watch.</param>
+    /// <returns>What became of it.</returns>
+    Task<WatchSuggestionResult> SuggestAsync(Guid userId, Guid groupId, WatchPickRequest pick);
+
+    /// <summary>
+    /// Takes a suggestion back. Everybody can only do that with their own.
+    /// </summary>
+    /// <param name="userId">The id of the user.</param>
+    /// <param name="groupId">The id of the group.</param>
+    /// <param name="suggestionId">The id of the suggestion.</param>
+    /// <returns>Whether there was such a suggestion of this user.</returns>
+    Task<bool> RemoveSuggestionAsync(Guid userId, Guid groupId, Guid suggestionId);
+
+    /// <summary>
+    /// Says whether a user would watch a suggestion. Everybody can want as many as they like.
+    /// </summary>
+    /// <param name="userId">The id of the user.</param>
+    /// <param name="groupId">The id of the group.</param>
+    /// <param name="suggestionId">The id of the suggestion.</param>
+    /// <param name="isWanted">Whether they would watch it.</param>
+    /// <returns>Whether there is such a suggestion for this user.</returns>
+    Task<bool> VoteAsync(Guid userId, Guid groupId, Guid suggestionId, bool isWanted);
+
+    /// <summary>
+    /// Ends the vote. With a tie, chance decides. Whoever asks again gets the same answer until something changes.
+    /// </summary>
+    /// <param name="userId">The id of the user.</param>
+    /// <param name="groupId">The id of the group.</param>
+    /// <param name="leadingIds">The suggestions that lead on the screen of the user, so that nothing wins that they did not see coming.</param>
+    /// <returns>Whether the user is in the group, and what won. Nothing did if something else leads by now.</returns>
+    Task<(bool IsMember, WatchPickDto? Winner)> DecideAsync(Guid userId, Guid groupId, IReadOnlyCollection<Guid> leadingIds);
+
+    /// <summary>
+    /// Clears the suggestions after the winner started.
+    /// </summary>
+    /// <param name="userId">The id of the user.</param>
+    /// <param name="groupId">The id of the group.</param>
+    /// <returns>Whether the user is in the group.</returns>
+    Task<bool> FinishChoiceAsync(Guid userId, Guid groupId);
 }

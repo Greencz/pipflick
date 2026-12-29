@@ -119,6 +119,16 @@ public class JellyfinDbContext(DbContextOptions<JellyfinDbContext> options, ILog
     public DbSet<WatchGroupInvitation> WatchGroupInvitations => Set<WatchGroupInvitation>();
 
     /// <summary>
+    /// Gets the <see cref="DbSet{TEntity}"/> containing what the groups vote about.
+    /// </summary>
+    public DbSet<WatchGroupSuggestion> WatchGroupSuggestions => Set<WatchGroupSuggestion>();
+
+    /// <summary>
+    /// Gets the <see cref="DbSet{TEntity}"/> containing the votes.
+    /// </summary>
+    public DbSet<WatchGroupVote> WatchGroupVotes => Set<WatchGroupVote>();
+
+    /// <summary>
     /// Gets the <see cref="DbSet{TEntity}"/> containing what people watched.
     /// </summary>
     public DbSet<PlaybackHistory> PlaybackHistory => Set<PlaybackHistory>();
