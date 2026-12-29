@@ -332,6 +332,19 @@ public sealed class WatchTogetherManagerTests : SqliteDbTestFixture
         Assert.Equal(expected, status.Reason);
     }
 
+    [Fact]
+    public async Task Status_OfSomebodyWhoIsStillWriting_SaysSo()
+    {
+        var group = await _manager.CreateGroupAsync(_anna.Id, [_ben.Id]);
+        var anna = Session(_anna);
+        await _manager.ConnectAsync(anna, group.Id);
+        var status = new WatchStatusDto { PositionTicks = _hour, IsPlaying = true };
+
+        Assert.True(await _manager.ReportStatusAsync(anna, status, false, 0, null, WatchDelayReason.Writing));
+
+        Assert.Equal(WatchDelayReason.Writing, status.Reason);
+    }
+
     protected override void Dispose(bool disposing)
     {
         _manager.Dispose();

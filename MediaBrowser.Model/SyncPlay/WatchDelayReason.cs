@@ -38,5 +38,10 @@ public enum WatchDelayReason
     /// <summary>
     /// The browser wants a tap before it plays anything.
     /// </summary>
-    Blocked = 6
+    Blocked = 6,
+
+    /// <summary>
+    /// Somebody is still writing on another page, and comes in after that. The group goes on without them.
+    /// </summary>
+    Writing = 7
 }
