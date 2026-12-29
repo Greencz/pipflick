@@ -26,7 +26,9 @@ internal static class BazarrModels
 
     internal sealed record Episode(int SonarrEpisodeId, string? Path, int Season, [property: JsonPropertyName("episode")] int Number);
 
-    internal sealed record Profile(int ProfileId);
+    internal sealed record Profile(int ProfileId, List<ProfileItem>? Items = null);
+
+    internal sealed record ProfileItem(string? Language);
 
     internal sealed record Language(string? Name, string? Code2, string? Code3, bool Enabled);
 

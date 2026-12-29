@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using Emby.Naming.Common;
@@ -36,6 +37,13 @@ public class BazarrSubtitleFinder : ISubtitleFinder
     /// </summary>
     private const string MachineMark = "[machine translated]";
 
+    /// <summary>
+    /// The website that has them in most languages. A setting of Bazarr decides whether they are found.
+    /// </summary>
+    private const string MachineSource = "subtitlecat";
+
+    private const string SettingsPath = "/api/system/settings";
+
     private const string AllSeries = "/api/series?start=0&length=-1";
 
     /// <summary>
@@ -49,6 +57,11 @@ public class BazarrSubtitleFinder : ISubtitleFinder
     /// Bazarr forgets its results after a while, so they are not kept for long here either.
     /// </summary>
     private static readonly TimeSpan _keepResults = TimeSpan.FromMinutes(20);
+
+    /// <summary>
+    /// Websites that need no account, for a Bazarr nobody has set up yet.
+    /// </summary>
+    private static readonly string[] _freeSources = ["yifysubtitles", "tvsubtitles", MachineSource, "subf2m", "supersubtitles"];
 
     private static readonly string[] _machineWords = ["machine translat", "machine-translat", "ai translat", "ai-translat", "auto translat", "auto-translat", "google translat"];
 
@@ -114,6 +127,70 @@ public class BazarrSubtitleFinder : ISubtitleFinder
             _logger.LogWarning(ex, "Bazarr did not say which languages it knows");
             return new SubtitleLanguagesDto(SubtitleSearchState.Failed, []);
         }
+    }
+
+    /// <inheritdoc />
+    public async Task<SubtitleSetupDto> GetSetupAsync(CancellationToken cancellationToken)
+    {
+        var (sources, isMachineTranslated) = await ReadSourcesAsync(cancellationToken).ConfigureAwait(false);
+        var chosen = _connectedApps.Options.Bazarr.LanguageProfileId;
+        var profile = chosen is null ? null : (await GetProfilesAsync().ConfigureAwait(false)).Find(i => i.ProfileId == chosen);
+        var languages = (profile?.Items ?? []).Select(i => i.Language).OfType<string>().Distinct(StringComparer.Ordinal).Select(BazarrLanguages.ToTag).ToList();
+        return new SubtitleSetupDto(languages, sources.Count > 0, isMachineTranslated && sources.Contains(MachineSource));
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> SaveSetupAsync(IReadOnlyCollection<string> languages, bool isMachineTranslated, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(languages);
+
+        List<string> codes = [];
+        foreach (var language in languages)
+        {
+            if (await _languages.FindCodeAsync(language, cancellationToken).ConfigureAwait(false) is { } code)
+            {
+                codes.Add(code);
+            }
+        }
+
+        if (codes.Count == 0)
+        {
+            return false;
+        }
+
+        var (sources, wasMachineTranslated) = await ReadSourcesAsync(cancellationToken).ConfigureAwait(false);
+        var wanted = sources.Count == 0 ? _freeSources : isMachineTranslated ? sources.Union([MachineSource]).ToArray() : sources;
+        List<KeyValuePair<string, string>> fields = [];
+        if (wanted.Count != sources.Count)
+        {
+            // It takes the place of the whole list, so it always has to be complete
+            fields.AddRange(wanted.Select(i => new KeyValuePair<string, string>("settings-general-enabled_providers", i)));
+        }
+
+        if (isMachineTranslated != wasMachineTranslated)
+        {
+            fields.Add(new("settings-subtitlecat-include_machine_translated", isMachineTranslated ? "true" : "false"));
+        }
+
+        if (fields.Count > 0)
+        {
+            await _connectedApps.SendAsync<object>(ConnectedAppKind.Bazarr, HttpMethod.Post, SettingsPath, new ConnectedAppForm(fields), _downloadTimeout, cancellationToken).ConfigureAwait(false);
+        }
+
+        var saved = _connectedApps.Options;
+        var id = await _languages.EnsureAsync(saved.Bazarr.LanguageProfileId, codes).ConfigureAwait(false);
+        if (id != saved.Bazarr.LanguageProfileId)
+        {
+            _connectedApps.Save(new ConnectedAppsOptions
+            {
+                Radarr = saved.Radarr,
+                Sonarr = saved.Sonarr,
+                Bazarr = new ConnectedAppOptions { Url = saved.Bazarr.Url, ApiKey = saved.Bazarr.ApiKey, LanguageProfileId = id },
+                SetupStep = saved.SetupStep
+            });
+        }
+
+        return true;
     }
 
     /// <inheritdoc />
@@ -428,6 +505,21 @@ public class BazarrSubtitleFinder : ISubtitleFinder
             title.Write + "&action=" + action,
             timeout: _downloadTimeout,
             cancellationToken: cancellationToken);
+
+    /// <summary>
+    /// All settings come at once, passwords too. Only these two are read, and nothing is kept.
+    /// </summary>
+    private async Task<(IReadOnlyList<string> Sources, bool IsMachineTranslated)> ReadSourcesAsync(CancellationToken cancellationToken)
+    {
+        var settings = await _connectedApps.SendAsync<JsonObject>(ConnectedAppKind.Bazarr, HttpMethod.Get, SettingsPath, cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (settings?["general"]?["enabled_providers"] is not JsonArray enabled)
+        {
+            // Saving a list that was not understood would turn websites off
+            throw new ConnectedAppException(ConnectedAppState.WrongApp, "The settings make no sense");
+        }
+
+        return (enabled.Select(i => i?.ToString()).OfType<string>().ToList(), settings[MachineSource]?["include_machine_translated"]?.ToString() is "true" or "True");
+    }
 
     private async Task<List<BazarrModels.Profile>> GetProfilesAsync()
         => await AskAsync<List<BazarrModels.Profile>>("/api/system/languages/profiles").ConfigureAwait(false) ?? [];

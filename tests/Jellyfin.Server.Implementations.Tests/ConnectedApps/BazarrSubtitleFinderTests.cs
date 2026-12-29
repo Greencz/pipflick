@@ -197,6 +197,53 @@ public sealed class BazarrSubtitleFinderTests : IDisposable
     }
 
     [Fact]
+    public async Task Setup_NewBazarr_GetsLanguagesAndWebsitesWithoutAnAccount()
+    {
+        _apps.Answers["GET /api/system/languages/profiles"] = "[]";
+        _apps.Answers["GET /api/system/settings"] = "{\"general\":{\"enabled_providers\":[]},\"subtitlecat\":{\"include_machine_translated\":false}}";
+        _apps.Options.Bazarr.ApiKey = "key";
+        var before = await _finder.GetSetupAsync(CancellationToken.None);
+        Assert.Empty(before.Languages);
+        Assert.False(before.HasSources || before.IsMachineTranslated);
+
+        Assert.True(await _finder.SaveSetupAsync(["es", "cze", "xx"], false, CancellationToken.None));
+
+        Assert.Contains(_apps.Forms[0], i => i is { Key: "settings-general-enabled_providers", Value: "yifysubtitles" });
+        Assert.DoesNotContain(_apps.Forms[0], i => i.Key.Contains("machine", StringComparison.Ordinal));
+        var made = Assert.Single(JsonNode.Parse(Assert.Single(_apps.Forms[1], i => i.Key == "languages-profiles").Value)!.AsArray())!;
+        Assert.Equal(["es", "cs"], made["items"]!.AsArray().Select(i => (string)i!["language"]!));
+        Assert.Equal((1, "key"), (_apps.Options.Bazarr.LanguageProfileId, _apps.Options.Bazarr.ApiKey));
+    }
+
+    [Fact]
+    public async Task Setup_KeepsWhatIsThere()
+    {
+        _apps.Options.Bazarr.LanguageProfileId = 2;
+        _apps.Answers["GET /api/system/settings"] = "{\"general\":{\"enabled_providers\":[\"theirs\"]},\"subtitlecat\":{\"include_machine_translated\":false}}";
+        Assert.Equal(["en"], (await _finder.GetSetupAsync(CancellationToken.None)).Languages);
+
+        // The same as before changes nothing at all
+        Assert.True(await _finder.SaveSetupAsync(["en"], false, CancellationToken.None));
+        Assert.Empty(_apps.Forms);
+        Assert.Equal(2, _apps.Options.Bazarr.LanguageProfileId);
+
+        // Their own website stays, and the profiles stay as well
+        Assert.True(await _finder.SaveSetupAsync(["en", "pt-BR"], true, CancellationToken.None));
+        Assert.Equal(["theirs", "subtitlecat", "true"], _apps.Forms[0].Select(i => i.Value));
+        Assert.Equal(3, JsonNode.Parse(_apps.Forms[1].Single(i => i.Key == "languages-profiles").Value)!.AsArray().Count);
+        Assert.Equal(6, _apps.Options.Bazarr.LanguageProfileId);
+    }
+
+    [Fact]
+    public async Task Setup_NothingBazarrKnows_ChangesNothing()
+    {
+        Assert.False(await _finder.SaveSetupAsync(["xx"], true, CancellationToken.None));
+        _apps.Answers["GET /api/system/settings"] = "{}";
+        await Assert.ThrowsAsync<ConnectedAppException>(() => _finder.SaveSetupAsync(["en"], false, CancellationToken.None));
+        Assert.Empty(_apps.Forms);
+    }
+
+    [Fact]
     public async Task Search_LanguageTheFilmHas_ChangesNothing()
     {
         await Search("en-US");
@@ -356,11 +403,11 @@ public sealed class BazarrSubtitleFinderTests : IDisposable
 
         public List<IReadOnlyList<KeyValuePair<string, string>>> Forms { get; } = [];
 
-        public ConnectedAppsOptions Options { get; } = new();
+        public ConnectedAppsOptions Options { get; private set; } = new();
 
         public bool IsSet(ConnectedAppKind kind) => IsConnected;
 
-        public void Save(ConnectedAppsOptions options) => throw new NotSupportedException();
+        public void Save(ConnectedAppsOptions options) => Options = options;
 
         public string GetSavedKey(ConnectedAppKind kind, string url) => throw new NotSupportedException();
 

@@ -730,12 +730,18 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
     {
         var options = Options;
         List<MediaDiskDto> disks = [];
+        IReadOnlyList<MediaQualityDto> qualities = [];
         foreach (var kind in Enum.GetValues<MediaRequestKind>().Where(_downloader.IsSet))
         {
             try
             {
                 var (folder, free, coming) = await _downloader.GetSpaceAsync(kind, cancellationToken).ConfigureAwait(false);
                 disks.Add(new MediaDiskDto(MediaDownloader.AppFor(kind), folder, free, coming, true, IsNearlyFull(options, free, coming)));
+                if (qualities.Count == 0)
+                {
+                    var (sizes, _) = await _downloader.Qualities.GetNumbersAsync(MediaDownloader.AppFor(kind), cancellationToken).ConfigureAwait(false);
+                    qualities = sizes.Select(i => new MediaQualityDto(i.Key, i.Value)).OrderBy(i => i.Quality).ToList();
+                }
             }
             catch (ConnectedAppException)
             {
@@ -743,7 +749,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
             }
         }
 
-        return new MediaRequestsSettingsDto(options.NeedsApproval, options.KeepFreeGigabytes, disks, GetQualities(options, null), options.UsualQuality ?? await GetUsualAsync(MediaRequestKind.Movie, cancellationToken).ConfigureAwait(false) ?? MediaQuality.Hd);
+        return new MediaRequestsSettingsDto(options.NeedsApproval, options.KeepFreeGigabytes, disks, GetQualities(options, null), options.UsualQuality ?? await GetUsualAsync(MediaRequestKind.Movie, cancellationToken).ConfigureAwait(false) ?? MediaQuality.Hd, qualities);
     }
 
     /// <inheritdoc />
@@ -754,6 +760,26 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
 
         // What waits may be allowed now
         _lookNow.Release();
+        _ = PrepareQualitiesAsync(options);
+    }
+
+    // So that a problem shows in the apps right away, and not when the first film is asked for. Whatever is missing then is made then.
+    private async Task PrepareQualitiesAsync(MediaRequestsOptions options)
+    {
+        foreach (var kind in Enum.GetValues<MediaRequestKind>().Where(_downloader.IsSet))
+        {
+            try
+            {
+                foreach (var quality in GetQualities(options, options.UsualQuality))
+                {
+                    await _downloader.Qualities.EnsureAsync(MediaDownloader.AppFor(kind), quality, false, CancellationToken.None).ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex) when (ex is ConnectedAppException or ObjectDisposedException)
+            {
+                _logger.LogWarning("{App} could not be prepared for the qualities: {Problem}", MediaDownloader.AppFor(kind), ex.Message);
+            }
+        }
     }
 
     /// <inheritdoc />

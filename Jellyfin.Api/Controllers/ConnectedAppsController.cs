@@ -1,10 +1,13 @@
 using System;
 using System.ComponentModel.DataAnnotations;
+using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Api.Models.ConnectedAppsDtos;
 using MediaBrowser.Common.Api;
 using MediaBrowser.Controller.ConnectedApps;
+using MediaBrowser.Controller.Subtitles;
 using MediaBrowser.Model.ConnectedApps;
+using MediaBrowser.Model.Subtitles;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -19,14 +22,17 @@ public class ConnectedAppsController : BaseJellyfinApiController
 {
     private readonly IConnectedApps _connectedApps;
     private readonly IConnectedAppsHealth _health;
+    private readonly ISubtitleFinder _subtitles;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ConnectedAppsController"/> class.
     /// </summary>
     /// <param name="connectedApps">Instance of the <see cref="IConnectedApps"/> interface.</param>
     /// <param name="health">Instance of the <see cref="IConnectedAppsHealth"/> interface.</param>
-    public ConnectedAppsController(IConnectedApps connectedApps, IConnectedAppsHealth health)
+    /// <param name="subtitles">Instance of the <see cref="ISubtitleFinder"/> interface.</param>
+    public ConnectedAppsController(IConnectedApps connectedApps, IConnectedAppsHealth health, ISubtitleFinder subtitles)
     {
+        _subtitles = subtitles;
         _connectedApps = connectedApps;
         _health = health;
     }
@@ -117,6 +123,52 @@ public class ConnectedAppsController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status200OK)]
     public async Task<ActionResult<ConnectedAppHealth>> GetConnectedAppHealth([FromRoute, Required] ConnectedAppKind kind)
         => await _health.LookAsync(kind, HttpContext.RequestAborted).ConfigureAwait(false);
+
+    /// <summary>
+    /// Gets which subtitles come by themselves with everything new.
+    /// </summary>
+    /// <response code="200">Languages returned.</response>
+    /// <response code="502">Bazarr did not answer.</response>
+    /// <returns>The languages and where the subtitles come from.</returns>
+    [HttpGet("Bazarr/Subtitles")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult<SubtitleSetupDto>> GetSubtitleSetup()
+    {
+        try
+        {
+            return await _subtitles.GetSetupAsync(HttpContext.RequestAborted).ConfigureAwait(false);
+        }
+        catch (ConnectedAppException)
+        {
+            return StatusCode(StatusCodes.Status502BadGateway);
+        }
+    }
+
+    /// <summary>
+    /// Sets Bazarr up for the languages subtitles should have.
+    /// </summary>
+    /// <param name="setup">The languages.</param>
+    /// <response code="204">Bazarr is set up.</response>
+    /// <response code="400">Bazarr knows none of the languages.</response>
+    /// <response code="502">Bazarr did not answer.</response>
+    /// <returns>Nothing.</returns>
+    [HttpPost("Bazarr/Subtitles")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult> SaveSubtitleSetup([FromBody, Required] SaveSubtitleSetupDto setup)
+    {
+        try
+        {
+            // Half of it would be worse than all of it, so it goes on when somebody leaves the page
+            return await _subtitles.SaveSetupAsync(setup.Languages, setup.IsMachineTranslated, CancellationToken.None).ConfigureAwait(false) ? NoContent() : BadRequest();
+        }
+        catch (ConnectedAppException)
+        {
+            return StatusCode(StatusCodes.Status502BadGateway);
+        }
+    }
 
     /// <summary>
     /// Remembers where the guided setup was left.

@@ -74,6 +74,8 @@ public sealed class ConnectedAppsControllerTests : IClassFixture<JellyfinApplica
             Assert.Equal(expected, (await client.PostAsJsonAsync("ConnectedApps", new { }, token)).StatusCode);
             Assert.Equal(expected, (await client.PostAsJsonAsync("ConnectedApps/Radarr/Check", new { Url = "http://nas.invalid", ApiKey = "x" }, token)).StatusCode);
             Assert.Equal(expected, (await client.GetAsync("ConnectedApps/Radarr/Health", token)).StatusCode);
+            Assert.Equal(expected, (await client.GetAsync("ConnectedApps/Bazarr/Subtitles", token)).StatusCode);
+            Assert.Equal(expected, (await client.PostAsJsonAsync("ConnectedApps/Bazarr/Subtitles", new { Languages = new[] { "cs" } }, token)).StatusCode);
             Assert.Equal(expected, (await client.PostAsync("ConnectedApps/SetupStep?step=Done", null, token)).StatusCode);
         }
     }

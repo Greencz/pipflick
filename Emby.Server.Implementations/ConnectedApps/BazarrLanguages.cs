@@ -155,6 +155,44 @@ internal sealed class BazarrLanguages
         }
     }
 
+    /// <summary>
+    /// Finds the profile with exactly these languages, and makes it when there is none.
+    /// </summary>
+    /// <param name="preferred">The one that is taken when several fit.</param>
+    /// <param name="codes">The languages in Bazarr's codes.</param>
+    /// <returns>Its number.</returns>
+    public async Task<int> EnsureAsync(int? preferred, IReadOnlyCollection<string> codes)
+    {
+        await _profilesLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var profiles = await AskAsync<JsonArray>(ProfilesPath).ConfigureAwait(false) ?? [];
+            var wanted = codes.Distinct(StringComparer.Ordinal).ToList();
+            var profile = Extend(null, [], wanted);
+            var same = profiles.OfType<JsonObject>()
+                .Where(i => IsSame(i, profile) || (GetId(i) == preferred && GetCodes(i).SetEquals(wanted)))
+                .OrderBy(i => GetId(i) == preferred ? 0 : 1)
+                .FirstOrDefault();
+            if (GetId(same) is { } known)
+            {
+                return known;
+            }
+
+            var id = profiles.OfType<JsonObject>().Select(i => GetId(i) ?? 0).DefaultIfEmpty(0).Max() + 1;
+            profile["profileId"] = id;
+            profiles.Add(profile);
+            await SaveAsync(wanted, profiles).ConfigureAwait(false);
+            return id;
+        }
+        finally
+        {
+            _profilesLock.Release();
+        }
+    }
+
+    private static HashSet<string> GetCodes(JsonObject profile)
+        => (profile["items"] as JsonArray ?? []).OfType<JsonObject>().Select(i => Text(i["language"])).ToHashSet(StringComparer.Ordinal);
+
     private static string? GetOwnCode(string? language)
         => _ownCodes.FirstOrDefault(i => string.Equals(i.Key, language, StringComparison.OrdinalIgnoreCase)
             || i.Value.Contains(language, StringComparer.OrdinalIgnoreCase)).Key;

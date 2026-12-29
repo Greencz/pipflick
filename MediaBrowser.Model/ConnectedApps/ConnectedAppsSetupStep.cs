@@ -68,5 +68,10 @@ public enum ConnectedAppsSetupStep
     /// <summary>
     /// Everything was seen.
     /// </summary>
-    Done = 12
+    Done = 12,
+
+    /// <summary>
+    /// The qualities people can choose, which are the same for films and series.
+    /// </summary>
+    Quality = 13
 }
