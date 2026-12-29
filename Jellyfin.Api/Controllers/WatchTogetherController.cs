@@ -23,6 +23,11 @@ namespace Jellyfin.Api.Controllers;
 [Authorize(Policy = Policies.SyncPlayHasAccess)]
 public class WatchTogetherController : BaseJellyfinApiController
 {
+    /// <summary>
+    /// How many titles one question can be about.
+    /// </summary>
+    private const int MaxWatchable = 200;
+
     private readonly IWatchTogetherManager _watchTogetherManager;
     private readonly ISessionManager _sessionManager;
     private readonly IUserManager _userManager;
@@ -452,14 +457,40 @@ public class WatchTogetherController : BaseJellyfinApiController
     /// Clears the suggestions after the winner started.
     /// </summary>
     /// <param name="groupId">The id of the group.</param>
+    /// <param name="isNext">Whether it waits for the end of what plays, so that the others are told.</param>
     /// <response code="204">The next vote starts from nothing.</response>
     /// <response code="404">The user is not in this group.</response>
     /// <returns>A <see cref="NoContentResult"/>.</returns>
     [HttpPost("Groups/{groupId}/Suggestions/Finish")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<ActionResult> FinishWatchChoice([FromRoute, Required] Guid groupId)
-        => Answer(await _watchTogetherManager.FinishChoiceAsync(User.GetUserId(), groupId).ConfigureAwait(false));
+    public async Task<ActionResult> FinishWatchChoice([FromRoute, Required] Guid groupId, [FromQuery] bool isNext = false)
+        => Answer(await _watchTogetherManager.FinishChoiceAsync(User.GetUserId(), groupId, isNext).ConfigureAwait(false));
+
+    /// <summary>
+    /// Finds what everybody in a group may watch. It never says who may not.
+    /// </summary>
+    /// <param name="groupId">The id of the group.</param>
+    /// <param name="itemIds">The ids of titles from the library.</param>
+    /// <response code="200">Those of the ids that are for everybody.</response>
+    /// <response code="400">Too many at once.</response>
+    /// <response code="404">The user is not in this group.</response>
+    /// <returns>The ids that are left.</returns>
+    [HttpPost("Groups/{groupId}/Watchable")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<IEnumerable<Guid>>> GetWatchable([FromRoute, Required] Guid groupId, [FromBody, Required] IReadOnlyList<Guid> itemIds)
+    {
+        if (itemIds.Count > MaxWatchable)
+        {
+            return BadRequest();
+        }
+
+        return await _watchTogetherManager.GetWatchableAsync(User.GetUserId(), groupId, itemIds).ConfigureAwait(false) is { } ids
+            ? Ok(ids.AsEnumerable())
+            : NotFound();
+    }
 
     /// <summary>
     /// Plans when a group meets, or changes the plan it has.

@@ -230,8 +230,18 @@ public interface IWatchTogetherManager
     /// </summary>
     /// <param name="userId">The id of the user.</param>
     /// <param name="groupId">The id of the group.</param>
+    /// <param name="isNext">Whether it waits for the end of what plays. Nobody would see that, so the others are told.</param>
     /// <returns>Whether the user is in the group.</returns>
-    Task<bool> FinishChoiceAsync(Guid userId, Guid groupId);
+    Task<bool> FinishChoiceAsync(Guid userId, Guid groupId, bool isNext = false);
+
+    /// <summary>
+    /// Finds what everybody in a group may watch. It never says who may not.
+    /// </summary>
+    /// <param name="userId">The id of the user.</param>
+    /// <param name="groupId">The id of the group.</param>
+    /// <param name="itemIds">The ids of titles from the library.</param>
+    /// <returns>Those of the ids that are for everybody, or null if the user is not in the group.</returns>
+    Task<IReadOnlyList<Guid>?> GetWatchableAsync(Guid userId, Guid groupId, IReadOnlyCollection<Guid> itemIds);
 
     /// <summary>
     /// Plans when a group meets, or changes that. The others are told, and reminded shortly before.

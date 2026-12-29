@@ -46,7 +46,8 @@ public sealed class WatchChoosingTests : IClassFixture<JellyfinApplicationFactor
             ("DELETE", one, null),
             ("POST", one + "/Vote", new { IsWanted = true }),
             ("POST", place + "/Suggestions/Decide", new { LeadingIds = Array.Empty<string>() }),
-            ("POST", place + "/Suggestions/Finish", null),
+            ("POST", place + "/Suggestions/Finish?isNext=true", null),
+            ("POST", place + "/Watchable", new[] { Guid.NewGuid() }),
             ("POST", place + "/Plan", plan),
             ("POST", place + "/Plan/Answer", new { IsComing = true }),
             ("DELETE", place + "/Plan", null),
@@ -70,6 +71,9 @@ public sealed class WatchChoosingTests : IClassFixture<JellyfinApplicationFactor
         Assert.Equal(HttpStatusCode.BadRequest, await SendAsync(owner, "POST", place + "/Suggestions", new { }, token));
         Assert.Equal(HttpStatusCode.BadRequest, await SendAsync(owner, "POST", "WatchTogether/Reactions", new { }, token));
         Assert.Equal(HttpStatusCode.BadRequest, await SendAsync(owner, "POST", "WatchTogether/Reactions", new { Reaction = 99 }, token));
+
+        Assert.Equal(HttpStatusCode.BadRequest, await SendAsync(owner, "POST", place + "/Watchable", Enumerable.Range(0, 201).Select(_ => Guid.NewGuid()).ToList(), token));
+        Assert.Equal(HttpStatusCode.OK, await SendAsync(owner, "POST", place + "/Watchable", new[] { Guid.NewGuid() }, token));
 
         // Nobody watches yet, so there is nobody to react to
         Assert.Equal(HttpStatusCode.NotFound, await SendAsync(owner, "POST", "WatchTogether/Reactions", new { Reaction = "Laugh" }, token));

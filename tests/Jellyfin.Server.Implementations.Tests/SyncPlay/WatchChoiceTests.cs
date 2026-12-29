@@ -95,6 +95,7 @@ public class WatchChoiceTests : WatchGroupTestBase
             Assert.False(await Manager.RemoveSuggestionAsync(outsider.Id, group, id));
             Assert.Equal((false, null), await Manager.DecideAsync(outsider.Id, group, [id]));
             Assert.False(await Manager.FinishChoiceAsync(outsider.Id, group));
+            Assert.Null(await Manager.GetWatchableAsync(outsider.Id, group, [Charade]));
         }
 
         Assert.Equal(1, (await Manager.GetGroupsAsync(Anna.Id)).Single().SuggestionCount);
@@ -124,6 +125,37 @@ public class WatchChoiceTests : WatchGroupTestBase
         Assert.True(await Manager.FinishChoiceAsync(Anna.Id, group));
         Assert.Empty(await GetAsync(Anna, group));
         Assert.Contains(NotificationTopics.Choice(group), Withdrawn);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Finish_TellsTheOthersWhatComesNext(bool isNext)
+    {
+        var group = await MakeGroupAsync(Anna, Ben, Carl);
+        await SuggestAsync(Anna, group, Charade);
+        await Manager.DecideAsync(Anna.Id, group, [(await GetAsync(Anna, group))[0].Id]);
+        Sent.Clear();
+
+        await Manager.FinishChoiceAsync(Anna.Id, group, isNext);
+        await Manager.FinishChoiceAsync(Ben.Id, group, isNext);
+
+        var news = Sent.Where(i => i.Update.NextTitle is not null).ToList();
+        Assert.Equal(isNext ? 1 : 0, news.Count);
+        Assert.All(news, i => Assert.Equal("Charade", i.Update.NextTitle));
+        Assert.All(news, i => Assert.Equal(new HashSet<Guid> { Ben.Id, Carl.Id }, i.People.ToHashSet()));
+    }
+
+    [Fact]
+    public async Task Watchable_LeavesOutWhatSomebodyMayNotSee()
+    {
+        var group = await MakeGroupAsync(Anna, Ben);
+        await Manager.InviteAsync(Anna.Id, group, [Carl.Id]);
+        Hidden.Add((Ben.Id, Charade));
+        Hidden.Add((Carl.Id, Sintel));
+
+        Assert.Equal([Metropolis], await Manager.GetWatchableAsync(Anna.Id, group, [Charade, Metropolis, Metropolis, Sintel, Guid.NewGuid()]));
+        Assert.Null(await Manager.GetWatchableAsync(Dora.Id, group, [Metropolis]));
     }
 
     [Fact]

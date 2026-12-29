@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Security.Cryptography;
+using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Entities;
@@ -9,6 +10,7 @@ using Jellyfin.Database.Implementations.Enums;
 using MediaBrowser.Controller.Notifications;
 using MediaBrowser.Controller.SyncPlay;
 using MediaBrowser.Model.Notifications;
+using MediaBrowser.Model.Session;
 using MediaBrowser.Model.SyncPlay;
 using Microsoft.EntityFrameworkCore;
 
@@ -168,12 +170,17 @@ public partial class WatchTogetherManager
     }
 
     /// <inheritdoc />
-    public Task<bool> FinishChoiceAsync(Guid userId, Guid groupId)
-        => ChooseAsync(userId, groupId, false, (context, group) =>
+    public async Task<bool> FinishChoiceAsync(Guid userId, Guid groupId, bool isNext = false)
+    {
+        string? title = null;
+        List<Guid> others = [];
+        var isMember = await ChooseAsync(userId, groupId, false, (context, group) =>
         {
             // Without a decision there are votes that somebody still counts on
-            if (group.Suggestions.Any(i => i.DateWon is not null))
+            if (group.Suggestions.FirstOrDefault(i => i.DateWon is not null) is { } winner)
             {
+                title = isNext && CanWin(group, winner) ? ToDto(winner, userId)?.Name : null;
+                others = GetJoined(group).Select(member => member.UserId).Where(id => !id.Equals(userId)).ToList();
                 context.WatchGroupSuggestions.RemoveRange(group.Suggestions);
                 _notifications.Withdraw(NotificationTopics.Choice(groupId), null, true);
 
@@ -185,7 +192,28 @@ public partial class WatchTogetherManager
             }
 
             return true;
-        });
+        }).ConfigureAwait(false);
+
+        if (title is not null && others.Count > 0)
+        {
+            await _sessionManager.SendMessageToUserSessions(others, SessionMessageType.WatchTogether, new WatchTogetherUpdate(groupId, NextTitle: title), CancellationToken.None).ConfigureAwait(false);
+        }
+
+        return isMember;
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Guid>?> GetWatchableAsync(Guid userId, Guid groupId, IReadOnlyCollection<Guid> itemIds)
+    {
+        ArgumentNullException.ThrowIfNull(itemIds);
+        var context = await _dbProvider.CreateDbContextAsync().ConfigureAwait(false);
+        await using (context.ConfigureAwait(false))
+        {
+            // Also those who are only invited, because they can join before it starts
+            var group = await FindJoinedAsync(context, userId, groupId, true).ConfigureAwait(false);
+            return group is null ? null : itemIds.Distinct().Where(id => CanAllWatch(id, group.Members)).ToList();
+        }
+    }
 
     private static IEnumerable<WatchGroupMember> GetJoined(WatchGroup group) => group.Members.Where(member => member.IsJoined);
 
