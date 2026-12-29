@@ -192,13 +192,16 @@ public sealed class GroupStartWatcher : BackgroundService
         var context = await _dbProvider.CreateDbContextAsync().ConfigureAwait(false);
         await using (context.ConfigureAwait(false))
         {
-            var group = await context.WatchGroups.AsNoTracking().Include(i => i.Members).FirstOrDefaultAsync(i => i.Id.Equals(snapshot.GroupId)).ConfigureAwait(false);
+            var group = await context.WatchGroups.AsNoTracking().Include(i => i.Members).Include(i => i.Links).AsSplitQuery().FirstOrDefaultAsync(i => i.Id.Equals(snapshot.GroupId)).ConfigureAwait(false);
             if (group is null)
             {
                 return;
             }
 
-            var item = snapshot.PlayingIndex >= 0 && snapshot.PlayingIndex < snapshot.Queue.Count ? _libraryManager.GetItemById(snapshot.Queue[snapshot.PlayingIndex]) : null;
+            Guid? playing = snapshot.PlayingIndex >= 0 && snapshot.PlayingIndex < snapshot.Queue.Count ? snapshot.Queue[snapshot.PlayingIndex] : null;
+            // Only the name of a link. The address can contain a key, and a message lies on a locked phone for everybody to see
+            var link = playing is { } linkId ? group.Links.FirstOrDefault(i => i.Id.Equals(linkId)) : null;
+            var item = link is null && playing is { } itemId ? _libraryManager.GetItemById(itemId) : null;
             var others = group.Members
                 .Where(i => !snapshot.ConnectedUsers.Contains(i.UserId))
                 .Where(i => item is null || (_userManager.GetUserById(i.UserId) is { } user && item.IsVisibleStandalone(user)))
@@ -214,7 +217,7 @@ public sealed class GroupStartWatcher : BackgroundService
                     ActorId = snapshot.ConnectedUsers.First(),
                     Details = new NotificationDetails
                     {
-                        Title = item is Episode episode ? $"{episode.SeriesName}: {episode.Name}" : item?.Name,
+                        Title = item is Episode episode ? $"{episode.SeriesName}: {episode.Name}" : item?.Name ?? link?.Title,
                         Place = group.Name,
                         TargetId = group.Id
                     }

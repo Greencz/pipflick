@@ -98,6 +98,24 @@ public sealed class WatcherTests : PushTestBase
     }
 
     [Fact]
+    public async Task Group_WithALink_SaysItsName_AndNeverItsAddress()
+    {
+        using var watcher = await Group(true, false);
+        var link = Guid.NewGuid();
+        var context = CreateDbContext();
+        await using (context)
+        {
+            context.WatchGroupLinks.Add(new WatchGroupLink { Id = link, GroupId = _group, Url = "https://example.org/holiday.mp4?key=secret", Title = "Holiday 2026", AddedBy = Anna.Id, DateAdded = Clock.GetUtcNow().UtcDateTime });
+            await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        await watcher.LookAsync(new WatchGroupSnapshot(_group, new HashSet<Guid> { Anna.Id }, [link], 0, 0, true, false, false));
+        Assert.Equal(["Holiday 2026", "Holiday 2026"], _added.Select(i => i.Details.Title));
+        Assert.Equal(new HashSet<Guid> { Ben.Id, Carl.Id }, _added.SelectMany(i => i.UserIds).ToHashSet());
+        Assert.DoesNotContain("example.org", System.Text.Json.JsonSerializer.Serialize(_added), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Episodes_ReachThoseWhoWatchTheSeries()
     {
         var (series, episodes, userData) = Series(3);

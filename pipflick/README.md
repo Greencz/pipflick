@@ -28,6 +28,8 @@ Try it for a few days. What you watch in one is not known to the other.
 
 At home `http://<address of the NAS>:8097` is enough. Browsers only allow messages to a phone or computer while PipFlick is closed at a **safe address that begins with https**. The same address also works away from home. This guide makes one like `https://flick.example.com` with a Cloudflare tunnel, so that no port has to be opened on the router. Needed: a domain that is at Cloudflare.
 
+**YouTube needs a name too.** When PipFlick is opened by numbers, like `http://192.168.1.5:8097`, YouTube refuses many music videos in it, although their owners allow them on other websites. This is YouTube's rule and PipFlick cannot lift it. Opened by a name they play: the `https` address from this guide, or at home the name of the NAS if your network knows it, like `http://tower.local:8097`.
+
 **Know this first.** Cloudflare's [terms](https://www.cloudflare.com/service-specific-terms-application-services/) limit sending video through the plans that are not Enterprise, and a tunnel with a public address counts. Many people do it at home, but Cloudflare may slow it down or switch it off. The sure ways are a private network such as Tailscale, or a reverse proxy of your own with a certificate and an open port. PipFlick works the same with them: steps 3 and 4 below apply to a proxy too.
 
 1. **Make the tunnel.** In the Cloudflare dashboard open Networking, Tunnels, Create Tunnel, and give it a name. It shows a command with a long token. The token is a password: whoever has it can take over the tunnel. On the NAS run
