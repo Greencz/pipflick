@@ -100,6 +100,52 @@ public class SyncPlayManagerTests
         Assert.All(harness.States.Where(i => i.Reason == PlaybackRequestType.Pause), i => Assert.Equal(second.UserId, i.UserId));
     }
 
+    [Fact]
+    public void JoinGroup_FromAnotherTab_TellsTheFirstOneAndLeavesTheGroupAsItWas()
+    {
+        var harness = new ManagerHarness();
+        var info = harness.Manager.NewGroup(harness.Session, new NewGroupRequest("group"), CancellationToken.None);
+        harness.Manager.JoinGroup(harness.Session, new JoinGroupRequest(info.GroupId) { Tab = "first" }, CancellationToken.None);
+        Assert.Empty(harness.LeftWhileWatching);
+
+        harness.Manager.JoinGroup(harness.Session, new JoinGroupRequest(info.GroupId) { Tab = "first" }, CancellationToken.None);
+        Assert.Empty(harness.LeftWhileWatching);
+
+        harness.Manager.JoinGroup(harness.Session, new JoinGroupRequest(info.GroupId) { Tab = "second" }, CancellationToken.None);
+
+        Assert.Equal(["first"], harness.LeftWhileWatching);
+        Assert.Equal("second", harness.Session.WatchingTab);
+        Assert.NotNull(harness.Manager.GetGroup(harness.Session, info.GroupId));
+    }
+
+    [Fact]
+    public void WatchingTabClosed_TheSessionStays_LeavesTheGroup()
+    {
+        var harness = new ManagerHarness();
+        var info = harness.Manager.NewGroup(harness.Session, new NewGroupRequest("group"), CancellationToken.None);
+        harness.Manager.JoinGroup(harness.Session, new JoinGroupRequest(info.GroupId) { Tab = "film" }, CancellationToken.None);
+
+        harness.CloseTab();
+
+        Assert.False(harness.Manager.IsUserActive(harness.User.Id));
+        Assert.Null(harness.Session.WatchingTab);
+    }
+
+    [Fact]
+    public void WatchingTabClosed_ButLoadedAgain_StaysInTheGroup()
+    {
+        var harness = new ManagerHarness();
+        var info = harness.Manager.NewGroup(harness.Session, new NewGroupRequest("group"), CancellationToken.None);
+        harness.Manager.JoinGroup(harness.Session, new JoinGroupRequest(info.GroupId) { Tab = "film" }, CancellationToken.None);
+        var controller = new Mock<ISessionController>();
+        controller.Setup(m => m.HasTab("film")).Returns(true);
+        harness.Session.AddController(controller.Object);
+
+        harness.CloseTab();
+
+        Assert.True(harness.Manager.IsUserActive(harness.User.Id));
+    }
+
     private sealed class ManagerHarness
     {
         private readonly Mock<ISessionManager> _sessionManager = new();
@@ -125,6 +171,17 @@ public class SyncPlayManagerTests
                 .Callback((string _, GroupUpdate<GroupStateUpdate> update, CancellationToken _) => States.Add(update.Data))
                 .Returns(Task.CompletedTask);
 
+            _sessionManager
+                .Setup(m => m.SendSyncPlayGroupUpdate(It.IsAny<string>(), It.IsAny<GroupUpdate<string>>(), It.IsAny<CancellationToken>()))
+                .Callback((string _, GroupUpdate<string> update, CancellationToken _) =>
+                {
+                    if (update.Type == GroupUpdateType.GroupLeft)
+                    {
+                        LeftWhileWatching.Add(Session!.WatchingTab);
+                    }
+                })
+                .Returns(Task.CompletedTask);
+
             Manager = new SyncPlayManager(
                 NullLoggerFactory.Instance,
                 userManager.Object,
@@ -139,11 +196,18 @@ public class SyncPlayManagerTests
 
         public List<GroupStateUpdate> States { get; } = [];
 
+        /// <summary>
+        /// Gets the tabs that heard that they are out of the group.
+        /// </summary>
+        public List<string?> LeftWhileWatching { get; } = [];
+
         public SyncPlayManager Manager { get; }
 
         public User User { get; }
 
         public SessionInfo Session { get; }
+
+        public void CloseTab() => _sessionManager.Raise(m => m.WatchingTabClosed += null, _sessionManager.Object, new SessionEventArgs { SessionInfo = Session });
 
         public SessionInfo CreateSession(string id)
         {

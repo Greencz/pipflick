@@ -46,6 +46,11 @@ namespace MediaBrowser.Controller.Session
         /// </summary>
         event EventHandler<SessionEventArgs> SessionEnded;
 
+        /// <summary>
+        /// Occurs when the tab that watches with a group was closed while other tabs of the browser are still open.
+        /// </summary>
+        event EventHandler<SessionEventArgs> WatchingTabClosed;
+
         event EventHandler<SessionEventArgs> SessionActivity;
 
         /// <summary>
@@ -81,6 +86,12 @@ namespace MediaBrowser.Controller.Session
         /// </summary>
         /// <param name="session">The session.</param>
         void OnSessionControllerConnected(SessionInfo session);
+
+        /// <summary>
+        /// Used to report that the tab that watches with a group was closed.
+        /// </summary>
+        /// <param name="session">The session.</param>
+        void OnWatchingTabClosed(SessionInfo session);
 
         void UpdateDeviceName(string sessionId, string reportedDeviceName);
 

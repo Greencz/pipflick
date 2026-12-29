@@ -80,8 +80,9 @@ namespace MediaBrowser.Controller.SyncPlay
         /// </summary>
         /// <param name="session">The session.</param>
         /// <param name="setup">The group.</param>
+        /// <param name="tab">The tab of the browser that watches from now on, or null for apps without tabs.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
-        void ConnectWatchGroup(SessionInfo session, WatchGroupSetup setup, CancellationToken cancellationToken);
+        void ConnectWatchGroup(SessionInfo session, WatchGroupSetup setup, string tab, CancellationToken cancellationToken);
 
         /// <summary>
         /// Applies new settings to a lasting group, if somebody is in it.

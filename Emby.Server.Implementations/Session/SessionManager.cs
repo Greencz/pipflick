@@ -146,6 +146,9 @@ namespace Emby.Server.Implementations.Session
         public event EventHandler<SessionEventArgs> SessionEnded;
 
         /// <inheritdoc />
+        public event EventHandler<SessionEventArgs> WatchingTabClosed;
+
+        /// <inheritdoc />
         public event EventHandler<SessionEventArgs> SessionActivity;
 
         /// <inheritdoc />
@@ -296,6 +299,19 @@ namespace Emby.Server.Implementations.Session
         {
             EventHelper.QueueEventIfNotNull(
                 SessionControllerConnected,
+                this,
+                new SessionEventArgs
+                {
+                    SessionInfo = session
+                },
+                _logger);
+        }
+
+        /// <inheritdoc />
+        public void OnWatchingTabClosed(SessionInfo session)
+        {
+            EventHelper.QueueEventIfNotNull(
+                WatchingTabClosed,
                 this,
                 new SessionEventArgs
                 {

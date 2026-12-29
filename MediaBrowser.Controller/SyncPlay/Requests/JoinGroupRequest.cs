@@ -29,6 +29,12 @@ namespace MediaBrowser.Controller.SyncPlay.Requests
         /// <value><c>true</c> for our own web client.</value>
         public bool CanPlayLinks { get; init; }
 
+        /// <summary>
+        /// Gets the tab of the browser that wants to watch.
+        /// </summary>
+        /// <value>The name of the tab, or null for apps without tabs.</value>
+        public string? Tab { get; init; }
+
         /// <inheritdoc />
         public RequestType Type { get; } = RequestType.JoinGroup;
     }

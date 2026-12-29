@@ -109,16 +109,31 @@ public class WatchTogetherController : BaseJellyfinApiController
     /// </summary>
     /// <param name="groupId">The id of the group.</param>
     /// <param name="resume">Whether to continue what the group watched last, if nobody is watching.</param>
+    /// <param name="tab">The tab of the browser that watches from now on. Another one stops.</param>
     /// <response code="204">Connected.</response>
     /// <response code="404">You are not in such a group.</response>
     /// <returns>A <see cref="NoContentResult"/>.</returns>
     [HttpPost("Groups/{groupId}/Connect")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<ActionResult> ConnectToWatchGroup([FromRoute, Required] Guid groupId, [FromQuery] bool resume = true)
+    public async Task<ActionResult> ConnectToWatchGroup([FromRoute, Required] Guid groupId, [FromQuery] bool resume = true, [FromQuery] string? tab = null)
     {
         var session = await RequestHelpers.GetSession(_sessionManager, _userManager, HttpContext).ConfigureAwait(false);
-        return Answer(await _watchTogetherManager.ConnectAsync(session, groupId, resume).ConfigureAwait(false));
+        return Answer(await _watchTogetherManager.ConnectAsync(session, groupId, resume, tab).ConfigureAwait(false));
+    }
+
+    /// <summary>
+    /// Checks whether another tab of this browser watches with a group, so that this one does not take the film away by itself.
+    /// </summary>
+    /// <param name="tab">The tab that asks.</param>
+    /// <response code="200">Answer returned.</response>
+    /// <returns>Whether there is one.</returns>
+    [HttpGet("AnotherTab")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public async Task<ActionResult<bool>> GetIsWatchedInAnotherTab([FromQuery, Required] string tab)
+    {
+        var session = await RequestHelpers.GetSession(_sessionManager, _userManager, HttpContext).ConfigureAwait(false);
+        return Ok(session.IsWatchedInAnotherTab(tab));
     }
 
     /// <summary>

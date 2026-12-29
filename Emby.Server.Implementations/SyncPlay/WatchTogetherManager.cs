@@ -214,7 +214,7 @@ public partial class WatchTogetherManager : BackgroundService, IWatchTogetherMan
         });
 
     /// <inheritdoc />
-    public async Task<bool> ConnectAsync(SessionInfo session, Guid groupId, bool resume = true)
+    public async Task<bool> ConnectAsync(SessionInfo session, Guid groupId, bool resume = true, string? tab = null)
     {
         ArgumentNullException.ThrowIfNull(session);
 
@@ -233,7 +233,7 @@ public partial class WatchTogetherManager : BackgroundService, IWatchTogetherMan
         {
             _notifications.Withdraw(NotificationTopics.Group(groupId), [session.UserId]);
             _notifications.Withdraw(NotificationTopics.Chat(groupId), [session.UserId]);
-            _syncPlayManager.ConnectWatchGroup(session, setup!, CancellationToken.None);
+            _syncPlayManager.ConnectWatchGroup(session, setup!, tab, CancellationToken.None);
         }
 
         return isMember;

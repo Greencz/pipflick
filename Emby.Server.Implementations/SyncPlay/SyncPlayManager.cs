@@ -108,6 +108,7 @@ namespace Emby.Server.Implementations.SyncPlay
             _libraryManager = libraryManager;
             _logger = loggerFactory.CreateLogger<SyncPlayManager>();
             _sessionManager.SessionEnded += OnSessionEnded;
+            _sessionManager.WatchingTabClosed += OnWatchingTabClosed;
             _groupWaitTimer = new Timer(_ => OnGroupWaitTimerTick(), null, Timeout.Infinite, Timeout.Infinite);
         }
 
@@ -215,6 +216,14 @@ namespace Emby.Server.Implementations.SyncPlay
                         {
                             // Restore session. The session is already in the group and has already
                             // been counted, so the counter must not be incremented a second time.
+                            if (session.WatchingTab is { } watching && !string.Equals(watching, request.Tab, StringComparison.Ordinal))
+                            {
+                                // Another tab goes on with the film, and this still reaches the one that had it
+                                var left = new SyncPlayGroupLeftUpdate(group.GroupId, group.GroupId.ToString());
+                                _sessionManager.SendSyncPlayGroupUpdate(session.Id, left, CancellationToken.None);
+                            }
+
+                            session.WatchingTab = request.Tab;
                             group.SessionJoin(session, request, cancellationToken);
                             return;
                         }
@@ -229,6 +238,7 @@ namespace Emby.Server.Implementations.SyncPlay
                     }
 
                     UpdateSessionsCounter(session.UserId, 1);
+                    session.WatchingTab = request.Tab;
                     group.SessionJoin(session, request, cancellationToken);
                     NotifyIfChanged(group);
                 }
@@ -272,6 +282,7 @@ namespace Emby.Server.Implementations.SyncPlay
                         var snapshot = group.GetSnapshot(false);
                         UpdateSessionsCounter(session.UserId, -1);
                         group.SessionLeave(session, request, cancellationToken);
+                        session.WatchingTab = null;
                         if (group.Members is not null)
                         {
                             var connectedUsers = group.GetSnapshot(false).ConnectedUsers;
@@ -405,7 +416,7 @@ namespace Emby.Server.Implementations.SyncPlay
         }
 
         /// <inheritdoc />
-        public void ConnectWatchGroup(SessionInfo session, WatchGroupSetup setup, CancellationToken cancellationToken)
+        public void ConnectWatchGroup(SessionInfo session, WatchGroupSetup setup, string tab, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(session);
             ArgumentNullException.ThrowIfNull(setup);
@@ -424,7 +435,7 @@ namespace Emby.Server.Implementations.SyncPlay
                     UpdateGroupWaitTimer();
                 }
 
-                JoinGroup(session, new JoinGroupRequest(setup.GroupId) { CanPlayLinks = true }, cancellationToken);
+                JoinGroup(session, new JoinGroupRequest(setup.GroupId) { CanPlayLinks = true, Tab = tab }, cancellationToken);
 
                 if (group.IsGroupEmpty())
                 {
@@ -502,6 +513,7 @@ namespace Emby.Server.Implementations.SyncPlay
             }
 
             _sessionManager.SessionEnded -= OnSessionEnded;
+            _sessionManager.WatchingTabClosed -= OnWatchingTabClosed;
 
             lock (_groupsLock)
             {
@@ -587,6 +599,20 @@ namespace Emby.Server.Implementations.SyncPlay
             {
                 var leaveGroupRequest = new LeaveGroupRequest();
                 LeaveGroup(session, leaveGroupRequest, CancellationToken.None);
+            }
+        }
+
+        private void OnWatchingTabClosed(object sender, SessionEventArgs e)
+        {
+            var session = e.SessionInfo;
+
+            lock (_groupsLock)
+            {
+                // It may be back by now, after it was loaded again
+                if (_sessionToGroupMap.ContainsKey(session.Id) && session.WatchingTab is { } tab && !session.IsTabOpen(tab))
+                {
+                    LeaveGroup(session, new LeaveGroupRequest(), CancellationToken.None);
+                }
             }
         }
 

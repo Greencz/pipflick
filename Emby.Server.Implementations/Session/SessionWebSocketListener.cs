@@ -114,17 +114,17 @@ namespace Emby.Server.Implementations.Session
         public async Task ProcessWebSocketConnectedAsync(IWebSocketConnection connection, HttpContext httpContext)
         {
             var session = await RequestHelpers.GetSession(_sessionManager, _userManager, httpContext).ConfigureAwait(false);
-            EnsureController(session, connection);
+            EnsureController(session, connection, httpContext.Request.Query["tab"].ToString());
             await KeepAliveWebSocket(connection).ConfigureAwait(false);
         }
 
-        private void EnsureController(SessionInfo session, IWebSocketConnection connection)
+        private void EnsureController(SessionInfo session, IWebSocketConnection connection, string tab)
         {
             var controllerInfo = session.EnsureController<WebSocketController>(
                 s => new WebSocketController(_loggerFactory.CreateLogger<WebSocketController>(), s, _sessionManager));
 
             var controller = (WebSocketController)controllerInfo.Item1;
-            controller.AddWebSocket(connection);
+            controller.AddWebSocket(connection, string.IsNullOrEmpty(tab) ? null : tab);
 
             _sessionManager.OnSessionControllerConnected(session);
         }

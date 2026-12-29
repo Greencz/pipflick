@@ -96,6 +96,13 @@ namespace MediaBrowser.Controller.Session
         public string Id { get; set; }
 
         /// <summary>
+        /// Gets or sets the tab that watches with a group. All tabs of a browser share one session, but only this one follows the group.
+        /// </summary>
+        /// <value>The name the tab gave itself, or null when nobody watches or the app has no tabs.</value>
+        [JsonIgnore]
+        public string WatchingTab { get; set; }
+
+        /// <summary>
         /// Gets or sets the user id.
         /// </summary>
         /// <value>The user id.</value>
@@ -448,6 +455,21 @@ namespace MediaBrowser.Controller.Session
                 _logger.LogError(ex, "Error reporting playback progress");
             }
         }
+
+        /// <summary>
+        /// Checks whether a tab other than the given one watches with a group and is still open.
+        /// </summary>
+        /// <param name="tab">The name of the tab that asks.</param>
+        /// <returns><c>true</c> if there is one; otherwise, <c>false</c>.</returns>
+        public bool IsWatchedInAnotherTab(string tab)
+            => WatchingTab is { } watching && !string.Equals(watching, tab, StringComparison.Ordinal) && IsTabOpen(watching);
+
+        /// <summary>
+        /// Checks whether a tab is connected.
+        /// </summary>
+        /// <param name="tab">The name of the tab.</param>
+        /// <returns><c>true</c> if it is; otherwise, <c>false</c>.</returns>
+        public bool IsTabOpen(string tab) => SessionControllers.Any(controller => controller.HasTab(tab));
 
         /// <summary>
         /// Stops automatic progressing.

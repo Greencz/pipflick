@@ -22,6 +22,13 @@ namespace MediaBrowser.Controller.Session
         bool SupportsMediaControl { get; }
 
         /// <summary>
+        /// Checks whether a tab of the browser is connected.
+        /// </summary>
+        /// <param name="tab">The name the tab gave itself.</param>
+        /// <returns><c>true</c> if it is; otherwise, <c>false</c>.</returns>
+        bool HasTab(string tab) => false;
+
+        /// <summary>
         /// Sends the message.
         /// </summary>
         /// <typeparam name="T">The type of data.</typeparam>

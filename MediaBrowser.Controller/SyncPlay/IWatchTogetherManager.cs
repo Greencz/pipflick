@@ -59,8 +59,9 @@ public interface IWatchTogetherManager
     /// <param name="session">The session of the device.</param>
     /// <param name="groupId">The id of the group.</param>
     /// <param name="resume">Whether to continue what the group watched last, if nobody is watching.</param>
+    /// <param name="tab">The tab of the browser that watches from now on. Another one stops.</param>
     /// <returns>Whether the user is in the group.</returns>
-    Task<bool> ConnectAsync(SessionInfo session, Guid groupId, bool resume = true);
+    Task<bool> ConnectAsync(SessionInfo session, Guid groupId, bool resume = true, string? tab = null);
 
     /// <summary>
     /// Leaves a group for good, or declines the invitation.
