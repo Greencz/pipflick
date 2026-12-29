@@ -27,6 +27,11 @@ public partial class WatchTogetherManager
     internal const int MaxInvitations = 10;
 
     /// <summary>
+    /// How many wrong codes a person can try before they have to wait.
+    /// </summary>
+    internal const int MaxTries = 20;
+
+    /// <summary>
     /// How many random bytes are in a code.
     /// </summary>
     private const int CodeBytes = 32;
@@ -36,7 +41,12 @@ public partial class WatchTogetherManager
     /// </summary>
     internal static readonly TimeSpan InvitationLifetime = TimeSpan.FromHours(24);
 
-    private readonly InvitationTries _tries = new();
+    /// <summary>
+    /// How long a wrong code counts.
+    /// </summary>
+    internal static readonly TimeSpan TriesPeriod = TimeSpan.FromMinutes(10);
+
+    private readonly RecentTries _tries = new(MaxTries, TriesPeriod);
 
     /// <summary>
     /// Gets or sets the clock. For the tests.

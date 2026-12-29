@@ -171,4 +171,12 @@ public interface IWatchTogetherManager
     /// <param name="code">The code.</param>
     /// <returns>The group, if it worked.</returns>
     Task<(WatchInvitationResult Result, WatchGroupDto? Group)> JoinInvitationAsync(Guid userId, string? code);
+
+    /// <summary>
+    /// Shows a reaction to everybody who is watching with the group of a device. It is not kept.
+    /// </summary>
+    /// <param name="session">The session of the device.</param>
+    /// <param name="reaction">The reaction.</param>
+    /// <returns>What became of it.</returns>
+    Task<WatchReactionResult> SendReactionAsync(SessionInfo session, WatchReaction reaction);
 }

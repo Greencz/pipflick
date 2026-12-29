@@ -208,7 +208,7 @@ public sealed class WatchInvitationTests : SqliteDbTestFixture
         var group = await StartAsync();
         var code = (await _manager.CreateInvitationAsync(_anna.Id, group)).Invitation!.Code;
         string?[] wrong = [null, string.Empty, "x", new string('A', 43), new string('A', 5000)];
-        for (var i = 0; i < InvitationTries.Limit; i++)
+        for (var i = 0; i < WatchTogetherManager.MaxTries; i++)
         {
             Assert.Equal(WatchInvitationResult.NotValid, (await _manager.OpenInvitationAsync(_carl.Id, wrong[i % wrong.Length])).Result);
         }
@@ -218,7 +218,7 @@ public sealed class WatchInvitationTests : SqliteDbTestFixture
         Assert.Equal(WatchInvitationResult.TooManyTries, (await _manager.JoinInvitationAsync(_carl.Id, code)).Result);
         Assert.Equal(WatchInvitationResult.Ok, (await _manager.OpenInvitationAsync(_ben.Id, code)).Result);
 
-        _clock.Now += InvitationTries.Period;
+        _clock.Now += WatchTogetherManager.TriesPeriod;
         Assert.Equal(WatchInvitationResult.Ok, (await _manager.JoinInvitationAsync(_carl.Id, code)).Result);
     }
 

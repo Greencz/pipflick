@@ -335,6 +335,29 @@ public class WatchTogetherController : BaseJellyfinApiController
         return result == WatchInvitationResult.Ok ? group! : Refuse(result);
     }
 
+    /// <summary>
+    /// Shows a reaction to everybody who is watching with the group of this device.
+    /// </summary>
+    /// <param name="request">The reaction.</param>
+    /// <response code="204">Reaction passed on.</response>
+    /// <response code="404">This device is not watching with a group.</response>
+    /// <response code="429">Too many reactions in a short time.</response>
+    /// <returns>A <see cref="NoContentResult"/>.</returns>
+    [HttpPost("Reactions")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    public async Task<ActionResult> SendWatchReaction([FromBody, Required] WatchTogetherReactionDto request)
+    {
+        var session = await RequestHelpers.GetSession(_sessionManager, _userManager, HttpContext).ConfigureAwait(false);
+        return await _watchTogetherManager.SendReactionAsync(session, request.Reaction!.Value).ConfigureAwait(false) switch
+        {
+            WatchReactionResult.Sent => NoContent(),
+            WatchReactionResult.TooMany => StatusCode(StatusCodes.Status429TooManyRequests),
+            _ => NotFound()
+        };
+    }
+
     private ActionResult Refuse(WatchInvitationResult result) => result switch
     {
         WatchInvitationResult.TooManyTries => StatusCode(StatusCodes.Status429TooManyRequests),
