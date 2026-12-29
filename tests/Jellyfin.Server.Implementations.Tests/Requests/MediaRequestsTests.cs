@@ -50,6 +50,7 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
     private readonly Clock _clock = new();
     private readonly MediaRequests _requests;
     private MediaRequestsOptions _options = new();
+    private Action<MediaRequestNewsEventArgs>? _onNews;
 
     public MediaRequestsTests()
     {
@@ -65,7 +66,11 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
         users.Setup(m => m.GetUsers()).Returns(everyone);
         users.Setup(m => m.GetUserById(It.IsAny<Guid>())).Returns((Guid id) => everyone.FirstOrDefault(user => user.Id.Equals(id)));
         var events = new Mock<IEventManager>();
-        events.Setup(m => m.PublishAsync(It.IsAny<MediaRequestNewsEventArgs>())).Callback((MediaRequestNewsEventArgs news) => _news.Add(news)).Returns(Task.CompletedTask);
+        events.Setup(m => m.PublishAsync(It.IsAny<MediaRequestNewsEventArgs>())).Callback((MediaRequestNewsEventArgs news) =>
+        {
+            _news.Add(news);
+            _onNews?.Invoke(news);
+        }).Returns(Task.CompletedTask);
         var library = new Mock<ILibraryManager>();
         library.Setup(m => m.GetItemList(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery query) => _library.Where(i => query.IncludeItemTypes.Contains(i.GetBaseItemKind())).ToList());
         library.Setup(m => m.GetItemById<BaseItem>(It.IsAny<Guid>(), It.IsAny<Guid>())).Returns((Guid id, Guid _) => _library.FirstOrDefault(i => i.Id.Equals(id)));
@@ -149,15 +154,20 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
         await _requests.DeclineAsync(_owner.Id, Assert.Single(await GetAsync(_anna)).Id, "No", false, CancellationToken.None);
         await AskAsync(_ben);
         await AskShowAsync(_ben, 1);
+        var bothStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _onNews = _ =>
+        {
+            if (_news.Count(i => i.News == MediaRequestNews.Approved) == 2)
+            {
+                bothStarted.TrySetResult();
+            }
+        };
         await _requests.StartAsync(CancellationToken.None);
         _requests.SaveSettings(new MediaRequestsOptions { NeedsApproval = false });
 
-        // Nobody has to wait for the next look, which comes once a minute
-        for (var i = 0; i < 100 && (await GetAsync(_ben)).Any(request => request.State == MediaRequestState.Waiting); i++)
-        {
-            await Task.Delay(100, TestContext.Current.CancellationToken);
-        }
-
+        // Nobody has to wait for the next look, which comes once a minute. Nothing is read meanwhile: the tests
+        // share one connection to the database, and two threads on it get in each other's way.
+        await bothStarted.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
         await _requests.StopAsync(CancellationToken.None);
         var all = await GetAsync(_ben);
         Assert.Equal(2, all.Count);
