@@ -273,6 +273,8 @@ public partial class WatchTogetherManager
             SetAnswer(context, plan, userId, true);
         }
 
+        // Nobody shall find the old time beside the new one, also if they answered to it
+        _notifications.Withdraw(NotificationTopics.Plan(group.Id), null, true);
         foreach (var member in group.Members)
         {
             // Whoever is invited hears of the group and the plan in one message

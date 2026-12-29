@@ -100,6 +100,7 @@ public class WatchPlanTests : WatchGroupTestBase
 
         await PlanAsync(Ben, group, Tonight.AddDays(1), Metropolis);
         Assert.Equal((NotificationEvent.PlanChanged, NotificationKind.Plan, "Metropolis", Tonight.AddDays(1)), Describe(LastTold(Anna)));
+        Assert.Contains(NotificationTopics.Plan(group), Withdrawn);
         Assert.Equal([Ben.Id], (await GetPlanAsync(Anna))!.Coming);
     }
 
