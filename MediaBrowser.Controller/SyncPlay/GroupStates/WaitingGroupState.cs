@@ -1,6 +1,7 @@
 #nullable disable
 
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using MediaBrowser.Controller.Session;
 using MediaBrowser.Controller.SyncPlay.PlaybackRequests;
@@ -17,6 +18,11 @@ namespace MediaBrowser.Controller.SyncPlay.GroupStates
     /// </remarks>
     public class WaitingGroupState : AbstractGroupState
     {
+        /// <summary>
+        /// How far from the group somebody who just joined may be, in milliseconds. A film rarely begins exactly where it was asked to.
+        /// </summary>
+        private const long MaxArrivalOffset = 5000;
+
         /// <summary>
         /// The logger.
         /// </summary>
@@ -55,6 +61,11 @@ namespace MediaBrowser.Controller.SyncPlay.GroupStates
         /// </summary>
         private bool PositionJumped { get; set; }
 
+        /// <summary>
+        /// Gets the sessions that joined during this wait and have not been at the group's position yet.
+        /// </summary>
+        private HashSet<string> Arriving { get; } = new(StringComparer.Ordinal);
+
         /// <inheritdoc />
         public override void SessionJoined(IGroupStateContext context, GroupStateType prevState, SessionInfo session, CancellationToken cancellationToken)
         {
@@ -87,6 +98,7 @@ namespace MediaBrowser.Controller.SyncPlay.GroupStates
             context.SendGroupUpdate(session, SyncPlayBroadcastType.CurrentSession, update, cancellationToken);
 
             context.SetBuffering(session, true);
+            Arriving.Add(session.Id);
 
             // Send pause command to all non-buffering sessions.
             var command = context.NewSyncPlayCommand(SendCommandType.Pause);
@@ -104,6 +116,7 @@ namespace MediaBrowser.Controller.SyncPlay.GroupStates
             }
 
             context.SetBuffering(session, false);
+            Arriving.Remove(session.Id);
 
             if (!context.IsBuffering())
             {
@@ -461,8 +474,10 @@ namespace MediaBrowser.Controller.SyncPlay.GroupStates
                 // it has no clue of the real position nor the playback state.
                 // A jump means the session has not applied the new position; without one it is
                 // catching up after buffering and is allowed to lag.
+                // Whoever just joined has nothing to catch up with. When they are far away, something
+                // from before moves their film, and the group must not wait for that long.
                 var maxOffsetTicks = request.IsPlaying && !PositionJumped
-                    ? TimeSpan.FromMilliseconds(context.MaxCatchUpOffset).Ticks
+                    ? TimeSpan.FromMilliseconds(Arriving.Contains(session.Id) ? MaxArrivalOffset : context.MaxCatchUpOffset).Ticks
                     : maxPlaybackOffsetTicks;
 
                 if (Math.Abs(delayTicks) > maxOffsetTicks)
@@ -483,6 +498,7 @@ namespace MediaBrowser.Controller.SyncPlay.GroupStates
 
                 // Session is ready.
                 context.SetBuffering(session, false);
+                Arriving.Remove(session.Id);
 
                 if (context.IsBuffering())
                 {
@@ -552,6 +568,7 @@ namespace MediaBrowser.Controller.SyncPlay.GroupStates
 
                 // Session is ready.
                 context.SetBuffering(session, false);
+                Arriving.Remove(session.Id);
 
                 if (!context.IsBuffering())
                 {

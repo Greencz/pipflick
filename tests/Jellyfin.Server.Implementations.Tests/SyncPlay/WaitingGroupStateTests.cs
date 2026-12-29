@@ -323,6 +323,96 @@ public class WaitingGroupStateTests
         Assert.NotNull(group.GroupWaitDeadline);
     }
 
+    [Fact]
+    public void Ready_JoinerPlaysSomewhereElse_IsCorrectedAndTheGroupDoesNotWaitForThatLong()
+    {
+        var harness = new GroupHarness();
+        var group = harness.Group;
+        var joiner = harness.JoinWhilePlaying(TimeSpan.FromMinutes(10));
+
+        // Something from before the connection dropped still moves the film: 51 seconds back.
+        group.HandleRequest(
+            joiner,
+            new ReadyGroupRequest(DateTime.UtcNow, group.PositionTicks - TimeSpan.FromSeconds(51).Ticks, true, harness.PlaylistItemId),
+            CancellationToken.None);
+
+        Assert.Equal(GroupStateType.Waiting, group.GetInfo().State);
+        Assert.Contains(harness.Commands, c => c.Command == SendCommandType.Seek);
+        Assert.DoesNotContain(harness.Commands, c => c.Command == SendCommandType.Unpause);
+
+        // Once the joiner is there, everybody goes on at once.
+        group.HandleRequest(
+            joiner,
+            new ReadyGroupRequest(DateTime.UtcNow, group.PositionTicks, false, harness.PlaylistItemId),
+            CancellationToken.None);
+
+        Assert.Equal(GroupStateType.Playing, group.GetInfo().State);
+        Assert.InRange(group.LastActivity - DateTime.UtcNow, TimeSpan.Zero, TimeSpan.FromSeconds(2));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(4)]
+    public void Ready_JoinerIsALittleBehind_IsWaitedFor(int seconds)
+    {
+        var harness = new GroupHarness();
+        var group = harness.Group;
+        var joiner = harness.JoinWhilePlaying(TimeSpan.FromMinutes(10));
+
+        // A film rarely begins exactly where it was asked to.
+        group.HandleRequest(
+            joiner,
+            new ReadyGroupRequest(DateTime.UtcNow, group.PositionTicks - TimeSpan.FromSeconds(seconds).Ticks, true, harness.PlaylistItemId),
+            CancellationToken.None);
+
+        Assert.Equal(GroupStateType.Playing, group.GetInfo().State);
+        Assert.DoesNotContain(harness.Commands, c => c.Command == SendCommandType.Seek);
+    }
+
+    [Fact]
+    public void Ready_JoinerStallsAfterArriving_IsWaitedForLikeAnybodyElse()
+    {
+        var harness = new GroupHarness();
+        var group = harness.Group;
+        var joiner = harness.JoinWhilePlaying(TimeSpan.FromMinutes(10));
+
+        // Another member still loads, so the group keeps waiting after the joiner has arrived.
+        group.SetBuffering(harness.Second, true);
+        group.HandleRequest(
+            joiner,
+            new ReadyGroupRequest(DateTime.UtcNow, group.PositionTicks, true, harness.PlaylistItemId),
+            CancellationToken.None);
+        Assert.Equal(GroupStateType.Waiting, group.GetInfo().State);
+
+        group.HandleRequest(
+            joiner,
+            new BufferGroupRequest(DateTime.UtcNow, group.PositionTicks, true, harness.PlaylistItemId),
+            CancellationToken.None);
+        harness.Commands.Clear();
+        group.HandleRequest(
+            joiner,
+            new ReadyGroupRequest(DateTime.UtcNow, group.PositionTicks - TimeSpan.FromSeconds(45).Ticks, true, harness.PlaylistItemId),
+            CancellationToken.None);
+
+        Assert.DoesNotContain(harness.Commands, c => c.Command == SendCommandType.Seek);
+    }
+
+    [Fact]
+    public void Ready_MemberCatchesUpWhileSomebodyJoins_IsStillWaitedFor()
+    {
+        var harness = new GroupHarness();
+        var group = harness.Group;
+        harness.JoinWhilePlaying(TimeSpan.FromMinutes(10));
+        group.SetBuffering(harness.First, true);
+
+        group.HandleRequest(
+            harness.First,
+            new ReadyGroupRequest(DateTime.UtcNow, group.PositionTicks - TimeSpan.FromSeconds(45).Ticks, true, harness.PlaylistItemId),
+            CancellationToken.None);
+
+        Assert.DoesNotContain(harness.Commands, c => c.Command == SendCommandType.Seek);
+    }
+
     private sealed class GroupHarness
     {
         private readonly ISessionManager _sessionManager;
@@ -384,6 +474,21 @@ public class WaitingGroupStateTests
         public Guid PlaylistItemId { get; }
 
         public List<SendCommand> Commands { get; } = new List<SendCommand>();
+
+        // The group plays, and somebody joins or comes back.
+        public SessionInfo JoinWhilePlaying(TimeSpan position)
+        {
+            Group.SetAllBuffering(false);
+            Group.PositionTicks = position.Ticks;
+            Group.LastActivity = DateTime.UtcNow;
+            Group.SetState(new PlayingGroupState(NullLoggerFactory.Instance));
+
+            var joiner = NewSession("joiner");
+            Group.SessionJoin(joiner, new JoinGroupRequest(Group.GroupId), CancellationToken.None);
+            Assert.Equal(GroupStateType.Waiting, Group.GetInfo().State);
+            Commands.Clear();
+            return joiner;
+        }
 
         // Mirrors the sweep SyncPlayManager runs on a timer.
         public void PumpGroupWaitTimeout()
