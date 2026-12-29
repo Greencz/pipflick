@@ -57,12 +57,13 @@ public class SubtitleFinderController : BaseJellyfinApiController
     /// <summary>
     /// Gets every language subtitles can be searched in.
     /// </summary>
+    /// <param name="language">The language to name them in, or nothing for English.</param>
     /// <response code="200">Languages returned.</response>
     /// <returns>The languages, or why there are none.</returns>
     [HttpGet("/Subtitles/Languages")]
     [ProducesResponseType(StatusCodes.Status200OK)]
-    public async Task<ActionResult<SubtitleLanguagesDto>> GetSubtitleLanguages()
-        => await _subtitleFinder.GetLanguagesAsync(HttpContext.RequestAborted).ConfigureAwait(false);
+    public async Task<ActionResult<SubtitleLanguagesDto>> GetSubtitleLanguages([FromQuery, StringLength(20)] string? language)
+        => await _subtitleFinder.GetLanguagesAsync(language, HttpContext.RequestAborted).ConfigureAwait(false);
 
     /// <summary>
     /// Searches for subtitles. Ask again while the state says it is still searching.

@@ -110,7 +110,7 @@ public class BazarrSubtitleFinder : ISubtitleFinder
     }
 
     /// <inheritdoc />
-    public async Task<SubtitleLanguagesDto> GetLanguagesAsync(CancellationToken cancellationToken)
+    public async Task<SubtitleLanguagesDto> GetLanguagesAsync(string? readerLanguage, CancellationToken cancellationToken)
     {
         if (!_connectedApps.IsSet(ConnectedAppKind.Bazarr))
         {
@@ -119,7 +119,7 @@ public class BazarrSubtitleFinder : ISubtitleFinder
 
         try
         {
-            var languages = await _languages.GetAllAsync(cancellationToken).ConfigureAwait(false);
+            var languages = await _languages.GetAllAsync(readerLanguage, cancellationToken).ConfigureAwait(false);
             return new SubtitleLanguagesDto(languages.Count > 0 ? SubtitleSearchState.Done : SubtitleSearchState.Failed, languages);
         }
         catch (ConnectedAppException ex)

@@ -153,20 +153,24 @@ public sealed class BazarrSubtitleFinderTests : IDisposable
     [Fact]
     public async Task Languages_HaveProperTags_AndAreReadOnce()
     {
-        var languages = await _finder.GetLanguagesAsync(CancellationToken.None);
-        await _finder.GetLanguagesAsync(CancellationToken.None);
+        var languages = await _finder.GetLanguagesAsync(null, CancellationToken.None);
+        await _finder.GetLanguagesAsync(null, CancellationToken.None);
         Assert.Equal(["cs", "en", "es", "es-419", "pt", "pt-BR", "zh-TW"], languages.Languages.Select(i => i.Tag));
+        Assert.Null(languages.Languages[0].LocalName);
+        Assert.Equal("španělština", (await _finder.GetLanguagesAsync("cs", CancellationToken.None)).Languages[2].LocalName);
+        Assert.Equal("Spanisch", (await _finder.GetLanguagesAsync("de", CancellationToken.None)).Languages[2].LocalName);
+        Assert.Null((await _finder.GetLanguagesAsync("../x", CancellationToken.None)).Languages[2].LocalName);
         Assert.Single(_apps.Asked);
 
         _apps.IsConnected = false;
-        Assert.Equal(SubtitleSearchState.NotConnected, (await _finder.GetLanguagesAsync(CancellationToken.None)).State);
+        Assert.Equal(SubtitleSearchState.NotConnected, (await _finder.GetLanguagesAsync(null, CancellationToken.None)).State);
     }
 
     [Fact]
     public async Task Languages_SilentBazarr_SaysSo()
     {
         _apps.Answers.Clear();
-        Assert.Equal(SubtitleSearchState.Failed, (await _finder.GetLanguagesAsync(CancellationToken.None)).State);
+        Assert.Equal(SubtitleSearchState.Failed, (await _finder.GetLanguagesAsync(null, CancellationToken.None)).State);
         Assert.Equal(SubtitleSearchState.Failed, (await Search("es")).State);
     }
 

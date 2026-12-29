@@ -763,8 +763,12 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
 
         // A download that failed and was thrown away is not "nothing found"
         SetSearched(DateTime.UtcNow.AddHours(-1));
-        _apps.History.Add(new JsonObject { ["eventType"] = "downloadFailed", ["date"] = "2026-01-01T00:00:00Z", ["data"] = new JsonObject { ["message"] = "Aborted" } });
+        _apps.History.Add(new JsonObject { ["eventType"] = "downloadFailed", ["date"] = DateTime.UtcNow.AddMinutes(-30).ToString("O"), ["data"] = new JsonObject { ["message"] = "Aborted" } });
         Assert.Equal(MediaRequestProblem.DownloadFailed, Assert.Single(await GetAsync(_anna)).Problem);
+
+        // That one says nothing about what was looked for after it
+        SetSearched(DateTime.UtcNow.AddMinutes(-20));
+        Assert.Equal(MediaRequestProblem.NothingFound, Assert.Single(await GetAsync(_anna)).Problem);
 
         // Taken out by hand
         _apps.Movies.Clear();
@@ -817,7 +821,7 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
         Assert.Equal("MoviesSearch", Assert.Single(_apps.Commands)["name"]!.ToString());
         Assert.Equal(MediaQuality.FullHd, Assert.Single(await GetAsync(_ben)).Quality);
         var news = Assert.Single(_news);
-        Assert.Equal((MediaRequestNews.QualityChanged, MediaQuality.FullHd), (news.News, news.Quality));
+        Assert.Equal((MediaRequestNews.QualityChanged, MediaQuality.FullHd, "anna"), (news.News, news.Quality, news.AskedBy));
         Assert.Equal([_ben.Id], news.UserIds);
 
         // Choosing the same again does not begin anew
@@ -875,6 +879,53 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
         await LookAgainAsync();
         Assert.Equal(MediaRequestState.Arrived, Assert.Single(await GetAsync(_ben)).State);
         Assert.Contains(_news, i => i.News == MediaRequestNews.Here && i.UserIds.Contains(_ben.Id));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ChangeQuality_WhoeverHidesIt_IsNotNamed(bool isHidden)
+    {
+        _options.UsualQuality = MediaQuality.Hd;
+        await AskAsync(_ben);
+        await _requests.AskAsync(_anna.Id, new MediaAsk(MediaRequestKind.Movie, Film, null, false, isHidden), CancellationToken.None);
+        _news.Clear();
+        await ChangeAsync(_anna, MediaQuality.FullHd);
+        Assert.Equal(isHidden ? null : "anna", Assert.Single(_news).AskedBy);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StopReplacing_KeepsTheFilmThatIsHere(bool isOurs)
+    {
+        if (isOurs)
+        {
+            await AskAsync(_anna);
+        }
+        else
+        {
+            await AskAsync(_anna);
+            await ForgetDownloadsAsync();
+        }
+
+        SetFile(720);
+        AddFilmToLibrary();
+        await LookAgainAsync();
+        Assert.Equal(MediaAskOutcome.OnItsWay, await ChangeAsync(_ben, MediaQuality.FullHd));
+        _apps.Download(1, _apps.Movies[0]["id"]!.GetValue<int>());
+        var request = Assert.Single(await GetAsync(_ben), i => i.UserId.Equals(_ben.Id));
+        Assert.True(request.IsReplacement);
+
+        await CancelAsync(_ben);
+        Assert.True(Assert.Single(_apps.Movies)["hasFile"]!.GetValue<bool>());
+        Assert.Equal("PipFlick: HD", GetProfile());
+        Assert.Empty(_apps.Queue);
+        Assert.DoesNotContain(_apps.Sent, i => i.Method == HttpMethod.Delete && i.Path.Contains("/movie/", StringComparison.Ordinal));
+        Assert.DoesNotContain(await GetAsync(_ben), i => i.UserId.Equals(_ben.Id));
+
+        // It can still be wanted sharper later
+        Assert.Equal(MediaAskOutcome.OnItsWay, await ChangeAsync(_ben, MediaQuality.FullHd));
     }
 
     [Fact]
@@ -1090,6 +1141,13 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
         _library.Add(show);
         _library.AddRange(episodes.Select(i => new Episode { Id = Guid.NewGuid(), ParentIndexNumber = i.Season, IndexNumber = i.Number }));
         return show;
+    }
+
+    private async Task ForgetDownloadsAsync()
+    {
+        using var context = CreateDbContext();
+        context.MediaDownloads.RemoveRange(context.MediaDownloads);
+        await context.SaveChangesAsync(CancellationToken.None);
     }
 
     private void SetSearched(DateTime date)

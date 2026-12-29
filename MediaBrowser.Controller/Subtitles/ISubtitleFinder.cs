@@ -16,9 +16,10 @@ public interface ISubtitleFinder
     /// <summary>
     /// Gets every language subtitles can be searched in.
     /// </summary>
+    /// <param name="readerLanguage">The language to name them in, or nothing for English.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The languages, or why there are none.</returns>
-    Task<SubtitleLanguagesDto> GetLanguagesAsync(CancellationToken cancellationToken);
+    Task<SubtitleLanguagesDto> GetLanguagesAsync(string? readerLanguage, CancellationToken cancellationToken);
 
     /// <summary>
     /// Gets which subtitles come by themselves with everything new.

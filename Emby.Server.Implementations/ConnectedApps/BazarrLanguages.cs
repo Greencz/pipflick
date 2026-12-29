@@ -74,10 +74,39 @@ internal sealed class BazarrLanguages
     public static bool IsIn(string? language, string code)
         => string.Equals(GetOwnCode(language) ?? GetPrimary(language), code, StringComparison.OrdinalIgnoreCase);
 
-    public async Task<IReadOnlyList<SubtitleLanguageDto>> GetAllAsync(CancellationToken cancellationToken)
-        => (await GetKnownAsync(cancellationToken).ConfigureAwait(false))
-            .Select(i => new SubtitleLanguageDto(ToTag(i.Code2), i.Name ?? i.Code2!))
-            .ToList();
+    public async Task<IReadOnlyList<SubtitleLanguageDto>> GetAllAsync(string? readerLanguage, CancellationToken cancellationToken)
+    {
+        var known = await GetKnownAsync(cancellationToken).ConfigureAwait(false);
+        var before = CultureInfo.CurrentUICulture;
+        var reader = FindCulture(readerLanguage?.Replace('_', '-'));
+        try
+        {
+            // Names are only given in the language of whoever is running
+            CultureInfo.CurrentUICulture = reader ?? before;
+            return known
+                .Select(i => new SubtitleLanguageDto(ToTag(i.Code2), i.Name ?? i.Code2!, reader is null ? null : GetLocalName(ToTag(i.Code2))))
+                .ToList();
+        }
+        finally
+        {
+            CultureInfo.CurrentUICulture = before;
+        }
+    }
+
+    private static string? GetLocalName(string tag)
+        => FindCulture(tag)?.DisplayName is { } name && !string.Equals(name, tag, StringComparison.OrdinalIgnoreCase) ? name : null;
+
+    private static CultureInfo? FindCulture(string? name)
+    {
+        try
+        {
+            return string.IsNullOrEmpty(name) ? null : CultureInfo.GetCultureInfo(name);
+        }
+        catch (CultureNotFoundException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>
     /// Finds Bazarr's code for a language, whichever way it is written.

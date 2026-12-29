@@ -245,7 +245,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
             itemId ??= request.ItemId;
             var download = downloads.GetValueOrDefault((request.Kind, request.ExternalId));
             var state = GetState(request);
-            var other = status.Problem == MediaRequestProblem.NothingFound ? _others.GetValueOrDefault((request.Kind, request.ExternalId)).Copy : null;
+            var other = status.Problem is MediaRequestProblem.NothingFound or MediaRequestProblem.DownloadFailed ? _others.GetValueOrDefault((request.Kind, request.ExternalId)).Copy : null;
             return new MediaRequestDto
             {
                 Id = request.Id,
@@ -689,7 +689,9 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
                 }).ConfigureAwait(false);
             }
 
-            await TellAsync(MediaRequestNews.QualityChanged, request, live.Select(i => i.UserId).Where(i => !i.Equals(userId)), quality: quality).ConfigureAwait(false);
+            // Who hides that they wait for it is not named either
+            var changedBy = mine.Any(i => IsLive(i) && !i.IsHidden) ? _userManager.GetUserById(userId)?.Username : null;
+            await TellAsync(MediaRequestNews.QualityChanged, request, live.Select(i => i.UserId).Where(i => !i.Equals(userId)), changedBy, quality: quality).ConfigureAwait(false);
         }
 
         await RefreshAsync(live.Select(i => i.UserId).Append(userId).SelectMany(GetWatchers)).ConfigureAwait(false);
@@ -1049,7 +1051,13 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
         var others = same.Where(i => IsLive(i) && stopped.All(gone => !gone.Id.Equals(i.Id))).ToList();
         var download = (await ReadDownloadsAsync().ConfigureAwait(false)).GetValueOrDefault((kind, externalId));
         var wanted = others.Any(i => i.SeasonNumbers is null) ? null : others.SelectMany(i => SeasonNumbers.Parse(i.SeasonNumbers)!).ToList();
-        if (download is not null && _downloader.IsSet(kind))
+        var isFilmKept = false;
+        if (download is not null && _downloader.IsSet(kind) && kind == MediaRequestKind.Movie && !deleteFiles && others.Count == 0 && stopped.All(i => i.IsReplacement))
+        {
+            isFilmKept = await _downloader.StopReplacingAsync(download, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (download is not null && _downloader.IsSet(kind) && !isFilmKept)
         {
             await _downloader.StopAsync(download, others.Count > 0, wanted, others.Any(i => i.WantsNewEpisodes), deleteFiles, cancellationToken).ConfigureAwait(false);
         }
@@ -1059,6 +1067,12 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
         {
             if (await context.MediaDownloads.FirstOrDefaultAsync(i => i.Kind == kind && i.ExternalId == externalId, CancellationToken.None).ConfigureAwait(false) is not { } known)
             {
+                return;
+            }
+
+            if (isFilmKept)
+            {
+                // What PipFlick got itself it may also delete one day
                 return;
             }
 
@@ -1362,7 +1376,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
                 var status = await GetDownloadAsync(request, known, searched, cancellationToken).ConfigureAwait(false);
                 slow = status.DownloadIds;
                 var isDue = status.DateNextTry <= _timeProvider.GetUtcNow().UtcDateTime;
-                var isNothing = status.Problem == MediaRequestProblem.NothingFound && !(_others.TryGetValue((kind, externalId), out var last) && DateTime.UtcNow - last.Date < _keepOthers);
+                var isNothing = status is { Problem: MediaRequestProblem.NothingFound or MediaRequestProblem.DownloadFailed, IsInQueue: false } && !(_others.TryGetValue((kind, externalId), out var last) && DateTime.UtcNow - last.Date < _keepOthers);
                 if (!isDue && !isNothing)
                 {
                     continue;

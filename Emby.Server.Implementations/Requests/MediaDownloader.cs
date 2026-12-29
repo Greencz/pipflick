@@ -215,6 +215,45 @@ internal sealed class MediaDownloader : IDisposable
         }
     }
 
+    /// <summary>
+    /// Stops looking for a better copy of a film that is here. The film itself stays as it is, also in Radarr.
+    /// </summary>
+    /// <param name="ours">What was changed.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>Whether there is a film to keep.</returns>
+    public async Task<bool> StopReplacingAsync(MediaDownload ours, CancellationToken cancellationToken)
+    {
+        if (await GetKnownAsync(ours.Kind, ours.ExternalId, cancellationToken).ConfigureAwait(false) is not { HasFile: true } known)
+        {
+            return false;
+        }
+
+        await SettleAsync(ours.Kind, known.AppId, ours.DateSearched, cancellationToken).ConfigureAwait(false);
+        known = await GetKnownAsync(ours.Kind, ours.ExternalId, cancellationToken).ConfigureAwait(false) ?? known;
+        _activity.TryRemove(ours.Kind, out _);
+        if (known.FileQuality is { } has)
+        {
+            // Back to what is here, or Radarr goes on looking by itself
+            known.Json["qualityProfileId"] = (await Qualities.EnsureAsync(ConnectedAppKind.Radarr, has, false, cancellationToken).ConfigureAwait(false)).Id;
+        }
+        else
+        {
+            known.Json["monitored"] = false;
+        }
+
+        await _apps.SendAsync<JsonNode>(ConnectedAppKind.Radarr, HttpMethod.Put, Invariant($"/api/v3/movie/{known.AppId}"), known.Json, null, cancellationToken).ConfigureAwait(false);
+        var downloads = (await GetQueueAsync(ours.Kind, _shortTimeout, cancellationToken).ConfigureAwait(false))
+            .Where(i => IsWanted(ours.Kind, i, known.AppId, null))
+            .Select(i => JsonValue.Create(ReadInt(i["id"])))
+            .ToArray<JsonNode>();
+        if (downloads.Length > 0)
+        {
+            await _apps.SendAsync<JsonNode>(ConnectedAppKind.Radarr, HttpMethod.Delete, "/api/v3/queue/bulk?removeFromClient=true&blocklist=false&skipRedownload=true", new JsonObject { ["ids"] = new JsonArray(downloads) }, null, cancellationToken).ConfigureAwait(false);
+        }
+
+        return true;
+    }
+
     // Tries again after something went wrong.
     public async Task RetryAsync(MediaRequestKind kind, KnownMedia known, IReadOnlyList<int>? seasons, MediaRequestProblem problem, CancellationToken cancellationToken)
     {
@@ -289,7 +328,9 @@ internal sealed class MediaDownloader : IDisposable
         var path = Invariant($"/api/v3/history/{(kind == MediaRequestKind.Movie ? "movie?movieId" : "series?seriesId")}={known.AppId}");
         var history = await _apps.SendAsync<JsonArray>(AppFor(kind), HttpMethod.Get, path, null, _shortTimeout, cancellationToken).ConfigureAwait(false);
         var last = (history ?? []).OfType<JsonObject>().OrderByDescending(i => MediaStatus.ReadDate(i["date"])).FirstOrDefault();
-        return last?["eventType"]?.ToString() == "downloadFailed"
+
+        // What failed before somebody tried again says nothing about this time
+        return last?["eventType"]?.ToString() == "downloadFailed" && MediaStatus.ReadDate(last["date"]) >= searched
             ? status with { Problem = MediaRequestProblem.DownloadFailed, Detail = last["data"]?["message"]?.ToString() }
             : status with { Detail = activity.Trouble };
     }

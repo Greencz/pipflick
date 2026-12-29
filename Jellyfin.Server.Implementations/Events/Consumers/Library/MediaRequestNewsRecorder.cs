@@ -28,8 +28,9 @@ public class MediaRequestNewsRecorder : IEventConsumer<MediaRequestNewsEventArgs
     /// <inheritdoc />
     public Task OnEvent(MediaRequestNewsEventArgs eventArgs)
     {
-        // The one name that is known here belongs to who asked, and only administrators get it
-        var isForAdministrators = eventArgs.AskedBy is not null || eventArgs.News is MediaRequestNews.Asked or MediaRequestNews.Started or MediaRequestNews.DiskFull;
+        // The name of who asked is only for administrators. Whoever chose another quality waits for it together with those who are told
+        var isForAdministrators = eventArgs.News != MediaRequestNews.QualityChanged
+            && (eventArgs.AskedBy is not null || eventArgs.News is MediaRequestNews.Asked or MediaRequestNews.Started or MediaRequestNews.DiskFull);
         var asked = NotificationTopics.Asked(eventArgs.Kind, eventArgs.ExternalId);
         if (eventArgs.News is MediaRequestNews.Approved or MediaRequestNews.Declined or MediaRequestNews.Here or MediaRequestNews.Cancelled)
         {

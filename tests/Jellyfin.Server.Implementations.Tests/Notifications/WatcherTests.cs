@@ -184,6 +184,7 @@ public sealed class WatcherTests : PushTestBase
     [InlineData(MediaRequestNews.Stuck, "ben", NotificationKind.AdminRequest, NotificationEvent.RequestStuck, "asked:Movie:19")]
     [InlineData(MediaRequestNews.Stuck, null, NotificationKind.Request, NotificationEvent.RequestStuck, "request:Movie:19")]
     [InlineData(MediaRequestNews.Declined, null, NotificationKind.Request, NotificationEvent.RequestDeclined, "request:Movie:19")]
+    [InlineData(MediaRequestNews.QualityChanged, "ben", NotificationKind.Request, NotificationEvent.RequestQualityChanged, "request:Movie:19")]
     [InlineData(MediaRequestNews.QualityChanged, null, NotificationKind.Request, NotificationEvent.RequestQualityChanged, "request:Movie:19")]
     [InlineData(MediaRequestNews.Here, null, NotificationKind.Request, NotificationEvent.RequestHere, "request:Movie:19")]
     public async Task Requests_GoWhereTheyBelong(MediaRequestNews news, string? askedBy, NotificationKind kind, NotificationEvent what, string topic)
