@@ -2,24 +2,60 @@
 
 PipFlick gets its own container, its own port and its own **copy** of the settings. Jellyfin keeps running until you switch it off yourself, and going back means starting it again.
 
-Needed: about 3 GB free for the image, and as much again as Jellyfin's settings folder takes.
+Needed: about 3 GB free for the image, and as much again as Jellyfin's settings folder takes. Jellyfin 10.10 and 12.4 were tried as the old one. It must not be newer than 12.4, because then its database is newer than PipFlick knows. The version is at the bottom of Jellyfin's Dashboard.
+
+The films and series themselves are not copied. Both use the same files, so what you delete in one is gone in the other too.
 
 ## Switching it on
 
-1. **Stop Jellyfin** for a moment, so that its database is not copied halfway through a change.
-2. **Copy its settings folder**, for example on Unraid in a terminal:
+The steps are for Unraid. Elsewhere only the places to click are different.
+
+1. **Look at Jellyfin and write down its folders.** On the Docker page click the Jellyfin icon, then **Edit**. You need:
+   - **Repository.** If it contains `linuxserver`, step 4 has two more lines for you.
+   - The **Host Path** that belongs to the Container Path `/config`. This guide takes `/mnt/user/appdata/jellyfin`. If yours is different, use yours.
+   - Every line with films and series: **both** the Container Path and the Host Path.
+
+   Leave the page without changing anything.
+2. **Stop Jellyfin**: click its icon, then **Stop**. Its database must not be copied halfway through a change.
+3. **Copy its settings folder.** Open the terminal (`>_` at the top right) and enter:
    ```sh
    cp -a /mnt/user/appdata/jellyfin /mnt/user/appdata/pipflick
    ```
-3. **Start Jellyfin again.** From here on nothing touches it.
-4. **Add the PipFlick container** with [`compose.yml`](compose.yml), or by hand:
-   - Image `ghcr.io/greencz/pipflick:latest`
-   - Port `8097` outside, `8096` inside
-   - `/config` is the copy from step 2
-   - `/cache` is a new empty folder
-   - The folders with films and series with **exactly the same paths inside the container** as Jellyfin has. Otherwise it takes them for new files and forgets what you watched.
-   - `/dev/dri` as a device, for converting video on the graphics part of the processor
-5. **Open `http://<address of the NAS>:8097`** and sign in as before. The first start takes longer, because the database is brought up to date.
+   It is done when the next line to type in appears, which can take some minutes. The folder `pipflick` must not exist before. Otherwise the copy ends up inside it, and PipFlick starts empty.
+
+   **Start Jellyfin again** the same way you stopped it. From here on nothing touches it.
+4. **Add the PipFlick container.** Docker page, **Add Container**, at the bottom. Fill it in by hand: with Jellyfin's template one forgotten line is enough for PipFlick to change Jellyfin's own folder.
+   - Name: `pipflick`
+   - Repository: `ghcr.io/greencz/pipflick:latest`
+   - Network Type: **Bridge**
+
+   Then press **Add another Path, Port, Variable, Label or Device** once for each of these:
+
+   | Config Type | Container side | Host side |
+   |---|---|---|
+   | Port | `8096` | `8097` |
+   | Path | `/config` | `/mnt/user/appdata/pipflick`, the copy from step 3 |
+   | Path | `/cache` | `/mnt/user/appdata/pipflick-cache`, a new folder |
+   | Path | the same as in Jellyfin, for example `/media` | the same as in Jellyfin, for example `/mnt/user/media` |
+   | Device | | `/dev/dri` |
+
+   - **One Path line for every folder with films and series**, with **exactly the same Container Path** as Jellyfin has. Otherwise PipFlick takes them for new files and forgets what you watched.
+   - `/dev/dri` is the graphics part of the processor, for converting video. Leave it out if `ls /dev/dri` in the terminal finds nothing, because then the container does not start.
+   - **Only if Jellyfin's Repository contains `linuxserver`**, add two Variables. That image arranges its settings folder differently, and without them PipFlick stops right after the start:
+
+     | Key | Value |
+     |---|---|
+     | `JELLYFIN_DATA_DIR` | `/config/data` |
+     | `JELLYFIN_CONFIG_DIR` | `/config` |
+
+   Before you press **Apply**, look once more: the line for `/config` ends with `pipflick`, not with `jellyfin`.
+
+   With Docker Compose use [`compose.yml`](compose.yml) instead: put it into a folder of its own, change the folders in it, and enter `docker compose up -d` there. On Unraid that needs the Compose Manager plugin.
+5. **Open `http://<address of the NAS>:8097`** and sign in with the same name and password as before. The first start takes longer, because the database is brought up to date. Your films are there, and what you watched is marked.
+   - **It asks you to choose a language and make an account.** Don't: it found no settings. Stop PipFlick and compare the line for `/config` with steps 3 and 4.
+   - **The page does not open.** Click the PipFlick icon, then **Logs**. If they say `Expected to find only .jellyfin-data`, your Jellyfin is the one from linuxserver, and the two Variables from step 4 are missing.
+   - **Give it a name of its own**, so that you can tell the two apart: Dashboard, General, **Server name**. The copy still has the old one.
+   - **For the first days use it in a browser.** The copy has the same identity as the old server, so Jellyfin's apps on phones and televisions can take the two for one.
 6. **Connect Radarr, Sonarr and Bazarr**, if you use them. Open Dashboard, **Radarr, Sonarr and Bazarr**, and press **Set up step by step**. On a completely new server the last page of the first setup leads there too. It goes one thing at a time, every app can be skipped, and it can be left and continued later:
    - **Address and key.** The address is the one you open the app with, for example `http://192.168.1.10:7878`. Not `localhost`: inside its container that is PipFlick itself. The key is in each app under Settings, General, Security. PipFlick tries both at once and says what is wrong and what to do.
    - **Folders.** Radarr and Sonarr put files into their folder, and PipFlick has to look into the same one. PipFlick compares both sides, the names and sizes of files, and says how sure it is. If they differ, see below.
@@ -78,12 +114,28 @@ The server makes the keys for these messages itself and keeps them in `push-keys
 
 ## Making it the only one
 
-Stop the Jellyfin container and give PipFlick its port. Keep the old container and its settings folder until you are sure.
+1. Stop both containers. Turn off **Autostart** of Jellyfin on the Docker page, so that it does not come back when the NAS restarts.
+2. Edit PipFlick and give its port line Jellyfin's old number, usually `8096`.
+
+Keep the old container and its settings folder until you are sure.
 
 ## Going back
 
-Stop PipFlick and start Jellyfin. Don't give Jellyfin the settings folder PipFlick used: its database is newer.
+Stop PipFlick and start Jellyfin. It is as you left it, only without what you watched in PipFlick. Don't give Jellyfin the settings folder PipFlick used: its database is newer.
 
 ## Updating
 
-Pull the image again and recreate the container. Every build also has a tag of its own (`<server>-<web>`), so an older one can be used when something broke. Copy the settings folder before updating.
+1. Stop PipFlick and copy its settings folder. The name has to be new each time:
+   ```sh
+   cp -a /mnt/user/appdata/pipflick /mnt/user/appdata/pipflick-before-update
+   ```
+2. On the Docker page press **Check for Updates**, then **apply update** at PipFlick. With Compose: `docker compose pull`, then `docker compose up -d`.
+3. Open it and see whether everything is there. Then the copy can go.
+
+**When something broke**, go back to the build from before. Every build has a tag of its own, listed at [the image's page](https://github.com/Greencz/pipflick/pkgs/container/pipflick). The one you run now is shown by
+
+```sh
+docker inspect pipflick --format '{{index .Config.Labels "org.opencontainers.image.version"}}'
+```
+
+Write it down before you update. To go back, stop PipFlick, put the copied folder back in place of the new one, and enter the old tag instead of `latest` in the Repository, for example `ghcr.io/greencz/pipflick:10945f048-afbd6c5d1`.

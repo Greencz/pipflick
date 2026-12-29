@@ -14,5 +14,9 @@ services:
       # Exactly the same lines for films and series as in the Jellyfin container
       - /mnt/user/media:/media
     devices:
-      # The graphics part of the N100, for converting video
+      # The graphics part of the processor, for converting video. Leave these lines out where /dev/dri does not exist
       - /dev/dri:/dev/dri
+    # Only when the old Jellyfin is the image from linuxserver, which arranges its settings folder differently:
+    # environment:
+    #   JELLYFIN_DATA_DIR: /config/data
+    #   JELLYFIN_CONFIG_DIR: /config
