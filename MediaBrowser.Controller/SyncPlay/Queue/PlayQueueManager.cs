@@ -102,6 +102,25 @@ namespace MediaBrowser.Controller.SyncPlay.Queue
         }
 
         /// <summary>
+        /// Puts another item in the place of one that is gone. Everything keeps its place.
+        /// </summary>
+        /// <param name="oldId">The item that is gone.</param>
+        /// <param name="newId">The item that is here instead.</param>
+        /// <returns>Whether the item was in the playlist.</returns>
+        public bool ReplaceItem(Guid oldId, Guid newId)
+        {
+            // The shuffled playlist has the same objects
+            var items = _sortedPlaylist.Where(item => item.ItemId.Equals(oldId)).ToList();
+            items.ForEach(item => item.ItemId = newId);
+            if (items.Count > 0)
+            {
+                LastChange = DateTime.UtcNow;
+            }
+
+            return items.Count > 0;
+        }
+
+        /// <summary>
         /// Appends new items to the playlist. The specified order is maintained.
         /// </summary>
         /// <param name="items">The items to add to the playlist.</param>

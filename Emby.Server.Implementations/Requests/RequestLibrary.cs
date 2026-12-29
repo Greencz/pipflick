@@ -149,6 +149,24 @@ internal sealed class RequestLibrary
             return;
         }
 
+        // The files are complete, so there is nothing to wait for. The monitor looks again after a minute, for what came meanwhile.
+        ReadNow(path);
         _libraryMonitor.ReportFileSystemChanged(path);
+    }
+
+    private void ReadNow(string path)
+    {
+        for (string? folder = path; !string.IsNullOrEmpty(folder); folder = Path.GetDirectoryName(folder))
+        {
+            if (_libraryManager.FindByPath(folder, true) is { } item)
+            {
+                if (item is not AggregateFolder)
+                {
+                    item.ChangedExternally();
+                }
+
+                return;
+            }
+        }
     }
 }

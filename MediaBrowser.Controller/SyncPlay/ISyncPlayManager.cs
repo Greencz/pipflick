@@ -91,6 +91,13 @@ namespace MediaBrowser.Controller.SyncPlay
         void UpdateWatchGroup(WatchGroupSetup setup);
 
         /// <summary>
+        /// Gives the groups the new file of a film whose old one is gone. Those who watch it go on where they are.
+        /// </summary>
+        /// <param name="oldId">The item that is gone.</param>
+        /// <param name="newId">The item that is here instead.</param>
+        void ReplaceItem(Guid oldId, Guid newId);
+
+        /// <summary>
         /// Gets what a lasting group is doing right now.
         /// </summary>
         /// <param name="groupId">The id of the group.</param>

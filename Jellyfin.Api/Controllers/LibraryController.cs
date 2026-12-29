@@ -32,6 +32,7 @@ using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Globalization;
+using MediaBrowser.Model.Library;
 using MediaBrowser.Model.Net;
 using MediaBrowser.Model.Querying;
 using Microsoft.AspNetCore.Authorization;
@@ -97,6 +98,29 @@ public class LibraryController : BaseJellyfinApiController
         _libraryMonitor = libraryMonitor;
         _logger = logger;
         _serverConfigurationManager = serverConfigurationManager;
+    }
+
+    /// <summary>
+    /// Gets what is here instead of a film or an episode that is gone, because a better file took its place.
+    /// </summary>
+    /// <param name="replacedItems">Instance of the <see cref="IReplacedItems"/> interface.</param>
+    /// <param name="itemId">The item that may be gone.</param>
+    /// <response code="200">It is gone. The new item is returned, or nothing while the library still looks for it.</response>
+    /// <response code="404">Nothing is known about a replacement.</response>
+    /// <returns>What is here instead.</returns>
+    [HttpGet("Items/{itemId}/Replacement")]
+    [Authorize]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult<ReplacedItemDto> GetReplacement([FromServices] IReplacedItems replacedItems, [FromRoute, Required] Guid itemId)
+    {
+        var (isGone, item) = replacedItems.Find(itemId);
+        if (!isGone || (item is not null && _libraryManager.GetItemById<BaseItem>(item.Id, User.GetUserId()) is null))
+        {
+            return NotFound();
+        }
+
+        return new ReplacedItemDto(item?.Id);
     }
 
     /// <summary>

@@ -24,6 +24,7 @@ using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Requests;
 using MediaBrowser.Controller.Session;
 using MediaBrowser.Controller.Social;
+using MediaBrowser.Controller.Subtitles;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Requests;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -44,6 +45,7 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
     private readonly List<BaseItem> _library = [];
     private readonly HashSet<Guid> _friendsOfBen = [];
     private readonly Mock<IMediaCatalog> _catalog = new();
+    private readonly Mock<ISubtitleFinder> _subtitles = new();
     private readonly Mock<ISavedLists> _lists = new();
     private readonly FakeApps _apps = new();
     private readonly Mock<ILibraryMonitor> _monitor = new();
@@ -94,6 +96,7 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
             events.Object,
             library.Object,
             _monitor.Object,
+            _subtitles.Object,
             _clock,
             NullLogger<MediaRequests>.Instance);
     }
@@ -870,6 +873,33 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
         await LookAgainAsync();
         Assert.Equal(MediaRequestState.Arrived, Assert.Single(await GetAsync(_ben)).State);
         Assert.Contains(_news, i => i.News == MediaRequestNews.Here && i.UserIds.Contains(_ben.Id));
+    }
+
+    [Fact]
+    public async Task Subtitles_OfEverybodyWhoAsked_ComeWithTheFilm()
+    {
+        List<string> looked = [];
+        var isReady = false;
+        _subtitles.Setup(m => m.AddLanguagesAsync(MediaRequestKind.Movie, Film, It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<CancellationToken>()))
+            .Callback((MediaRequestKind _, int _, IReadOnlyCollection<string> languages, CancellationToken _) => looked.Add(string.Join(',', languages)))
+            .ReturnsAsync(() => isReady);
+        _ben.SubtitleLanguagePreference = "cs";
+        await AskAsync(_ben);
+        await _requests.AskAsync(_anna.Id, new MediaAsk(MediaRequestKind.Movie, Film, SubtitleLanguages: ["es", "en", "not a language!"]), CancellationToken.None);
+        await _requests.AskAsync(_owner.Id, new MediaAsk(MediaRequestKind.Movie, Film, SubtitleLanguages: []), CancellationToken.None);
+        Assert.Equal(["cs", "en"], Assert.Single(await GetAsync(_ben), i => i.UserId.Equals(_ben.Id)).SubtitleLanguages);
+        Assert.Empty(Assert.Single(await GetAsync(_owner), i => i.UserId.Equals(_owner.Id)).SubtitleLanguages);
+
+        await _requests.AddSubtitlesAsync(CancellationToken.None);
+        Assert.Empty(looked);
+
+        AddFilmToLibrary();
+        await LookAgainAsync();
+        await _requests.AddSubtitlesAsync(CancellationToken.None);
+        isReady = true;
+        await _requests.AddSubtitlesAsync(CancellationToken.None);
+        await _requests.AddSubtitlesAsync(CancellationToken.None);
+        Assert.Equal(["cs,en,es", "cs,en,es"], looked);
     }
 
     [Fact]

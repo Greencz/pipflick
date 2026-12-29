@@ -17,10 +17,10 @@ namespace MediaBrowser.Model.SyncPlay
         }
 
         /// <summary>
-        /// Gets the item identifier.
+        /// Gets or sets the item identifier. It changes when a better file takes the place of the old one.
         /// </summary>
         /// <value>The item identifier.</value>
-        public Guid ItemId { get; }
+        public Guid ItemId { get; set; }
 
         /// <summary>
         /// Gets the playlist identifier of the item.

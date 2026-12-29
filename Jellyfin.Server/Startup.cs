@@ -9,6 +9,7 @@ using System.Text;
 using Emby.Server.Implementations.EntryPoints;
 using Emby.Server.Implementations.Localization;
 using Emby.Server.Implementations.ConnectedApps;
+using Emby.Server.Implementations.Library;
 using Emby.Server.Implementations.Notifications;
 using Emby.Server.Implementations.Requests;
 using Emby.Server.Implementations.Session;
@@ -194,6 +195,7 @@ namespace Jellyfin.Server
             services.AddHostedService(provider => provider.GetRequiredService<NotificationCenter>());
             services.AddHostedService<GroupStartWatcher>();
             services.AddHostedService<NewEpisodeWatcher>();
+            services.AddHostedService(provider => provider.GetRequiredService<ReplacedItems>());
             services.AddHostedService<ConnectedAppsWatcher>();
         }
 

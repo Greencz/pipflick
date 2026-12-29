@@ -89,4 +89,12 @@ public interface ISavedLists
     /// <param name="find">Looks for them in the library.</param>
     /// <returns>A task.</returns>
     Task FillWishesAsync(Func<IReadOnlyList<(MediaRequestKind Kind, int ExternalId)>, IReadOnlyDictionary<(MediaRequestKind Kind, int ExternalId), Guid>> find);
+
+    /// <summary>
+    /// Puts the new file of a film in the place of the old one. It keeps its place and who put it there.
+    /// </summary>
+    /// <param name="oldId">The item that is gone.</param>
+    /// <param name="newId">The item that is here instead.</param>
+    /// <returns>A task.</returns>
+    Task ReplaceItemAsync(Guid oldId, Guid newId);
 }

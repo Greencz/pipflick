@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -18,6 +19,7 @@ using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Requests;
 using MediaBrowser.Controller.Session;
 using MediaBrowser.Controller.Social;
+using MediaBrowser.Controller.Subtitles;
 using MediaBrowser.Model.Requests;
 using MediaBrowser.Model.Session;
 using MediaBrowser.Model.Social;
@@ -34,6 +36,9 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
 {
     private const long Gigabyte = 1_000_000_000;
     private static readonly TimeSpan _lookEvery = TimeSpan.FromMinutes(1);
+
+    // The last step, which only the library stands for
+    private static readonly TimeSpan _lookSoon = TimeSpan.FromSeconds(4);
     private static readonly TimeSpan _maxAge = TimeSpan.FromSeconds(8);
     private static readonly TimeSpan _retryEvery = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan _keepOthers = TimeSpan.FromHours(3);
@@ -54,6 +59,9 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
     private readonly ILogger<MediaRequests> _logger;
     private readonly MediaDownloader _downloader;
     private readonly RequestLibrary _library;
+    private readonly ISubtitleFinder _subtitles;
+    private readonly ConcurrentDictionary<(MediaRequestKind Kind, int ExternalId), string> _subtitlesAsked = new();
+    private volatile bool _isNearlyHere;
     private readonly TimeProvider _timeProvider;
 
     /// <summary>
@@ -70,6 +78,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
     /// <param name="eventManager">Is told all news.</param>
     /// <param name="libraryManager">The library.</param>
     /// <param name="libraryMonitor">Is told about new folders.</param>
+    /// <param name="subtitles">Gets the subtitles that come with it.</param>
     /// <param name="timeProvider">The clock.</param>
     /// <param name="logger">The logger.</param>
     public MediaRequests(
@@ -84,6 +93,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
         IEventManager eventManager,
         ILibraryManager libraryManager,
         ILibraryMonitor libraryMonitor,
+        ISubtitleFinder subtitles,
         TimeProvider timeProvider,
         ILogger<MediaRequests> logger)
     {
@@ -97,6 +107,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
         _eventManager = eventManager;
         _logger = logger;
         _timeProvider = timeProvider;
+        _subtitles = subtitles;
         _downloader = new MediaDownloader(apps, timeProvider);
         _library = new RequestLibrary(libraryManager, libraryMonitor, timeProvider, logger);
     }
@@ -305,7 +316,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
             IsHidden = isHidden,
             ItemId = item?.Id,
             Quality = quality ?? await GetUsualAsync(kind, cancellationToken).ConfigureAwait(false),
-            SubtitleLanguages = JoinLanguages(ask.SubtitleLanguages)
+            SubtitleLanguages = JoinLanguages(ask.SubtitleLanguages ?? GetUsualLanguages(userId))
         };
         if (kind == MediaRequestKind.Movie)
         {
@@ -757,6 +768,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
     public async Task LookAsync(CancellationToken cancellationToken)
     {
         var coming = await ReadAsync(all => all.Where(i => i.DateApproved != null && i.DateArrived == null)).ConfigureAwait(false);
+        _isNearlyHere = false;
         foreach (var title in coming.Select(i => (i.Kind, i.ExternalId)).Distinct())
         {
             using var titleLock = await _titleLocks.LockAsync(title, cancellationToken).ConfigureAwait(false);
@@ -768,6 +780,32 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
         foreach (var sameKind in waiting.Reverse().GroupBy(i => i.Kind))
         {
             await StartWaitingAsync(sameKind, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Has the subtitles looked for that people want with what has just come.
+    /// </summary>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A task.</returns>
+    internal async Task AddSubtitlesAsync(CancellationToken cancellationToken)
+    {
+        // Bazarr hears of new files with a delay, so this is tried for a while
+        var since = DateTime.UtcNow - _keepOthers;
+        var recent = await ReadAsync(all => all.Where(i => i.SubtitleLanguages != null && i.SubtitleLanguages != string.Empty && i.DateApproved != null && (i.DateArrived == null || i.DateArrived > since))).ConfigureAwait(false);
+        foreach (var title in recent.Where(i => i.Kind == MediaRequestKind.Series || i.DateArrived is not null).GroupBy(i => (i.Kind, i.ExternalId)))
+        {
+            var languages = title.SelectMany(i => SplitLanguages(i.SubtitleLanguages)).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToList();
+            var text = string.Join(',', languages);
+            if (_subtitlesAsked.GetValueOrDefault(title.Key) == text || _library.Find(title.Key.Kind, title.Key.ExternalId) is null)
+            {
+                continue;
+            }
+
+            if (await _subtitles.AddLanguagesAsync(title.Key.Kind, title.Key.ExternalId, languages, cancellationToken).ConfigureAwait(false))
+            {
+                _subtitlesAsked[title.Key] = text;
+            }
         }
     }
 
@@ -787,8 +825,9 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
         {
             // Asking the search sites takes a minute, and what arrives meanwhile should not wait for that
             await Task.WhenAll(
-                RepeatAsync(() => _lookNow.WaitAsync(_lookEvery, stoppingToken), LookAsync, stoppingToken),
-                RepeatAsync(() => Task.Delay(_lookEvery, stoppingToken), LookForOthersAsync, stoppingToken)).ConfigureAwait(false);
+                RepeatAsync(() => _lookNow.WaitAsync(_isNearlyHere ? _lookSoon : _lookEvery, stoppingToken), LookAsync, stoppingToken),
+                RepeatAsync(() => Task.Delay(_lookEvery, stoppingToken), LookForOthersAsync, stoppingToken),
+                RepeatAsync(() => Task.Delay(_retryEvery, stoppingToken), AddSubtitlesAsync, stoppingToken)).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -1144,7 +1183,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
 
                 if (files > here)
                 {
-                    _library.PointOut(kind, title.Known.Folder);
+                    AwaitLibrary(kind, title.Known.Folder);
                     status = AddFolderProblem(status, title.Known);
                 }
                 else
@@ -1168,11 +1207,16 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
             {
                 if (request.IsReplacement && status.Step == MediaRequestStep.Importing && item is not null && !status.IsInQueue && title.Known.FileQuality >= request.Quality)
                 {
-                    // The library reads the new file by itself, and until then it still shows the old one
-                    _library.Forget(title.Known.Folder);
-                    _library.PointOut(kind, title.Known.Folder);
-                    _library.Forget(title.Known.Folder);
-                    arrived.Add(request);
+                    // The old file is gone, so the film can only be watched once the library knows the new one
+                    if (item.Path is null || File.Exists(item.Path))
+                    {
+                        _library.Forget(title.Known.Folder);
+                        arrived.Add(request);
+                        continue;
+                    }
+
+                    AwaitLibrary(kind, title.Known.Folder);
+                    await LookForProblemsAsync(request, AddFolderProblem(status, title.Known)).ConfigureAwait(false);
                     continue;
                 }
 
@@ -1182,7 +1226,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
                     continue;
                 }
 
-                _library.PointOut(kind, title.Known.Folder);
+                AwaitLibrary(kind, title.Known.Folder);
                 status = AddFolderProblem(status, title.Known);
             }
 
@@ -1193,6 +1237,12 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
         {
             await ArriveAsync(arrived, item!.Id).ConfigureAwait(false);
         }
+    }
+
+    private void AwaitLibrary(MediaRequestKind kind, string? folder)
+    {
+        _library.PointOut(kind, folder);
+        _isNearlyHere |= !_library.IsLate(folder);
     }
 
     /// <summary>
@@ -1365,14 +1415,15 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
         return kind == MediaRequestKind.Movie && known.HasFile && _library.Find(kind, externalId) is { } item && _library.CanSee(item.Id, userId);
     }
 
-    private static string? JoinLanguages(IReadOnlyList<string>? languages)
-    {
+    private static string JoinLanguages(IEnumerable<string> languages)
         // Only what looks like a language, because it is handed on to another app
-        var codes = (languages ?? []).Select(i => i.Trim()).Where(i => i.Length is >= 2 and <= 12 && i.All(letter => char.IsAsciiLetterOrDigit(letter) || letter == '-')).Distinct(StringComparer.OrdinalIgnoreCase).Take(8).ToList();
-        return codes.Count == 0 ? null : string.Join(',', codes);
-    }
+        => string.Join(',', languages.Select(i => i.Trim()).Where(i => i.Length is >= 2 and <= 12 && i.All(letter => char.IsAsciiLetterOrDigit(letter) || letter == '-')).Distinct(StringComparer.OrdinalIgnoreCase).Take(8));
 
     private static IReadOnlyList<string> SplitLanguages(string? languages) => languages?.Split(',', StringSplitOptions.RemoveEmptyEntries) ?? [];
+
+    // Their own language, and English because there are subtitles in it for almost everything
+    private IEnumerable<string> GetUsualLanguages(Guid userId)
+        => new[] { _userManager.GetUserById(userId)?.SubtitleLanguagePreference, "en" }.OfType<string>().Where(i => i.Length > 0);
 
     private async Task ArriveAsync(IReadOnlyList<MediaRequest> arrived, Guid itemId)
     {
@@ -1416,6 +1467,13 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
                 }
 
                 var status = await GetDownloadAsync(request, title.Known, searched ?? request.DateApproved!.Value, cancellationToken).ConfigureAwait(false);
+                if (status.Step == MediaRequestStep.Importing && !status.IsInQueue && !_isNearlyHere && !_library.IsLate(title.Known.Folder))
+                {
+                    // Somebody watches while the download ends, so they need not wait for the next look
+                    _isNearlyHere = true;
+                    _lookNow.Release();
+                }
+
                 if (request.Kind == MediaRequestKind.Movie)
                 {
                     return (request.IsReplacement ? status : AddFolderProblem(status, title.Known), null, null, item?.Id);

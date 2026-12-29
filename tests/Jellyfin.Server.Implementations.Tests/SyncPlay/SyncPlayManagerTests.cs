@@ -85,6 +85,32 @@ public class SyncPlayManagerTests
     }
 
     [Fact]
+    public void ReplaceItem_WhileWatching_GoesOnInTheNewFile()
+    {
+        var harness = new ManagerHarness();
+        Guid oldId = Guid.NewGuid(), newId = Guid.NewGuid(), next = Guid.NewGuid();
+        var info = harness.Manager.NewGroup(harness.Session, new NewGroupRequest("group"), CancellationToken.None);
+        harness.Manager.HandleRequest(harness.Session, new PlayGroupRequest([oldId, next], 0, TimeSpan.FromMinutes(40).Ticks), CancellationToken.None);
+        harness.Queues.Clear();
+
+        harness.Manager.ReplaceItem(Guid.NewGuid(), newId);
+        Assert.Empty(harness.Queues);
+
+        harness.Manager.ReplaceItem(oldId, newId);
+        var update = Assert.Single(harness.Queues);
+        Assert.Equal(PlayQueueUpdateReason.NewPlaylist, update.Reason);
+        Assert.Equal([newId, next], update.Playlist.Select(i => i.ItemId));
+        Assert.Equal(0, update.PlayingItemIndex);
+        Assert.InRange(update.StartPositionTicks, TimeSpan.FromMinutes(40).Ticks, TimeSpan.FromMinutes(41).Ticks);
+        Assert.Equal(GroupStateType.Waiting, harness.Manager.GetGroup(harness.Session, info.GroupId).State);
+
+        // What comes later does not disturb anybody
+        harness.Manager.ReplaceItem(next, oldId);
+        Assert.Equal(PlayQueueUpdateReason.Queue, harness.Queues[^1].Reason);
+        Assert.Equal([newId, oldId], harness.Queues[^1].Playlist.Select(i => i.ItemId));
+    }
+
+    [Fact]
     public void Pause_TellsTheOthersWhoItWas()
     {
         var harness = new ManagerHarness();
@@ -170,6 +196,10 @@ public class SyncPlayManagerTests
                 .Setup(m => m.SendSyncPlayGroupUpdate(It.IsAny<string>(), It.IsAny<GroupUpdate<GroupStateUpdate>>(), It.IsAny<CancellationToken>()))
                 .Callback((string _, GroupUpdate<GroupStateUpdate> update, CancellationToken _) => States.Add(update.Data))
                 .Returns(Task.CompletedTask);
+            _sessionManager
+                .Setup(m => m.SendSyncPlayGroupUpdate(It.IsAny<string>(), It.IsAny<GroupUpdate<PlayQueueUpdate>>(), It.IsAny<CancellationToken>()))
+                .Callback((string _, GroupUpdate<PlayQueueUpdate> update, CancellationToken _) => Queues.Add(update.Data))
+                .Returns(Task.CompletedTask);
 
             _sessionManager
                 .Setup(m => m.SendSyncPlayGroupUpdate(It.IsAny<string>(), It.IsAny<GroupUpdate<string>>(), It.IsAny<CancellationToken>()))
@@ -195,6 +225,8 @@ public class SyncPlayManagerTests
         }
 
         public List<GroupStateUpdate> States { get; } = [];
+
+        public List<PlayQueueUpdate> Queues { get; } = [];
 
         /// <summary>
         /// Gets the tabs that heard that they are out of the group.

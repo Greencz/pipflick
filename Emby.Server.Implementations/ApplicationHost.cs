@@ -638,6 +638,8 @@ namespace Emby.Server.Implementations
 
             serviceCollection.AddSingleton<IFriends, Friends>();
             serviceCollection.AddSingleton<ISavedLists, SavedLists>();
+            serviceCollection.AddSingleton<ReplacedItems>();
+            serviceCollection.AddSingleton<IReplacedItems>(services => services.GetRequiredService<ReplacedItems>());
             serviceCollection.AddSingleton<IWatchStatistics, WatchStatistics>();
             serviceCollection.AddSingleton<IMediaCatalog, TmdbCatalog>();
             serviceCollection.AddSingleton<MediaRequests>();

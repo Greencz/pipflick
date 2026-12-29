@@ -473,6 +473,24 @@ namespace Emby.Server.Implementations.SyncPlay
         }
 
         /// <inheritdoc />
+        public void ReplaceItem(Guid oldId, Guid newId)
+        {
+            lock (_groupsLock)
+            {
+                foreach (var (_, group) in _groups)
+                {
+                    lock (group)
+                    {
+                        if (group.ReplaceItem(oldId, newId, CancellationToken.None))
+                        {
+                            NotifyIfChanged(group);
+                        }
+                    }
+                }
+            }
+        }
+
+        /// <inheritdoc />
         public WatchGroupSnapshot GetWatchGroup(Guid groupId)
         {
             if (!_groups.TryGetValue(groupId, out var group))

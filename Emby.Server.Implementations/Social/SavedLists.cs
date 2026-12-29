@@ -248,6 +248,37 @@ public sealed class SavedLists : ISavedLists, IDisposable
     }
 
     /// <inheritdoc />
+    public async Task ReplaceItemAsync(Guid oldId, Guid newId)
+    {
+        List<Guid> people;
+        await _writeLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var context = await _dbProvider.CreateDbContextAsync().ConfigureAwait(false);
+            await using (context.ConfigureAwait(false))
+            {
+                var items = context.Set<SavedListItem>();
+                var old = items.Where(i => i.ItemId.Equals(oldId));
+                var lists = await old.Select(i => i.ListId).ToListAsync().ConfigureAwait(false);
+                if (lists.Count == 0)
+                {
+                    return;
+                }
+
+                people = await context.Set<SavedListMember>().Where(i => lists.Contains(i.ListId)).Select(i => i.UserId).ToListAsync().ConfigureAwait(false);
+                await old.Where(i => items.Any(other => other.ListId.Equals(i.ListId) && other.ItemId.Equals(newId))).ExecuteDeleteAsync().ConfigureAwait(false);
+                await old.ExecuteUpdateAsync(i => i.SetProperty(item => item.ItemId, newId)).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+
+        await NotifyAsync(people).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
     public void Dispose() => _writeLock.Dispose();
 
     private static string? Clean(string? name) => string.IsNullOrWhiteSpace(name) ? null : name.Trim();

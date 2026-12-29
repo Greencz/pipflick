@@ -424,6 +424,41 @@ namespace Emby.Server.Implementations.SyncPlay
         }
 
         /// <summary>
+        /// Puts the new file of a film in the place of the old one. Those who watch it go on where they are.
+        /// </summary>
+        /// <param name="oldId">The item that is gone.</param>
+        /// <param name="newId">The item that is here instead.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>Whether the group had it.</returns>
+        public bool ReplaceItem(Guid oldId, Guid newId, CancellationToken cancellationToken)
+        {
+            var isPlayingIt = _state.Type != GroupStateType.Idle && PlayQueue.GetPlayingItemId().Equals(oldId);
+            var now = GetSnapshot(false);
+            if (!AllUsersHaveAccessToQueue([newId]) || !PlayQueue.ReplaceItem(oldId, newId))
+            {
+                return false;
+            }
+
+            if (isPlayingIt)
+            {
+                UpdateRunTime();
+                PositionTicks = now.PositionTicks;
+                LastActivity = DateTime.UtcNow;
+                SetState(new WaitingGroupState(_loggerFactory) { ResumePlaying = now.IsPlaying });
+                SetAllBuffering(true);
+            }
+
+            var session = _participantSessions.Values.FirstOrDefault();
+            if (session is not null)
+            {
+                var update = GetPlayQueueUpdate(isPlayingIt ? PlayQueueUpdateReason.NewPlaylist : PlayQueueUpdateReason.Queue);
+                SendGroupUpdate(session, SyncPlayBroadcastType.AllGroup, new SyncPlayPlayQueueUpdate(GroupId, update), cancellationToken);
+            }
+
+            return true;
+        }
+
+        /// <summary>
         /// Gets the sessions of users who may no longer be in the group.
         /// </summary>
         /// <returns>The sessions.</returns>
