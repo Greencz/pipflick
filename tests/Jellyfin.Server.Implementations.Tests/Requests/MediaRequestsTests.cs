@@ -821,6 +821,23 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
     }
 
     [Fact]
+    public async Task Quality_OfASeriesOnItsWay_StaysForTheNextSeason()
+    {
+        await _requests.AskAsync(_anna.Id, new MediaAsk(MediaRequestKind.Series, Show, [1], Quality: MediaQuality.FullHd), CancellationToken.None);
+        _apps.AddEpisodes();
+        _apps.Download(1, _apps.Series[0]["id"]!.GetValue<int>(), 1);
+        _apps.Queue[0]["quality"] = FakeApps.Quality(1080);
+        await _requests.AskAsync(_ben.Id, new MediaAsk(MediaRequestKind.Series, Show, [2], Quality: MediaQuality.Hd), CancellationToken.None);
+        Assert.Single(_apps.Queue);
+        Assert.Equal(MediaQuality.FullHd, (await GetAsync(_ben)).Single(i => i.UserId.Equals(_ben.Id)).Quality);
+
+        // Whoever changes it is told that everything on its way begins anew
+        Assert.Equal(MediaAskOutcome.OnItsWay, await _requests.ChangeQualityAsync(_ben.Id, MediaRequestKind.Series, Show, MediaQuality.Hd, CancellationToken.None));
+        Assert.Empty(_apps.Queue);
+        Assert.Contains(_apps.Commands, i => i["name"]!.ToString() == "SeasonSearch" && i["seasonNumber"]!.GetValue<int>() == 1);
+    }
+
+    [Fact]
     public async Task ChangeQuality_IsNotForThoseWhoDoNotWait()
     {
         await AskAsync(_anna);

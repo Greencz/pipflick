@@ -250,7 +250,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
                 MinutesLeft = status.MinutesLeft,
                 Size = status.Size,
                 SizeLeft = status.SizeLeft,
-                Quality = request.Quality ?? status.Quality,
+                Quality = status.Quality ?? request.Quality,
                 IsReplacement = request.IsReplacement,
                 DateNextTry = status.DateNextTry,
                 OtherQuality = other?.Quality,
@@ -345,10 +345,11 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
             request.EpisodesTold = all.Where(i => missing.Contains(i.Number)).Sum(i => i.EpisodesHere);
         }
 
-        // What is on its way for somebody else needs no further answer, and comes the way they wanted it
-        var known = same.FirstOrDefault(i => IsLive(i) && Covers(i, request));
-        request.Quality = known is null ? request.Quality : known.Quality;
-        var outcome = known is not null
+        // A title only comes in one quality, and what is on its way for somebody does not begin anew because of this
+        request.Quality = same.FirstOrDefault(IsLive) is { } live ? live.Quality : request.Quality;
+
+        // What is on its way for somebody else needs no further answer
+        var outcome = same.Any(i => IsLive(i) && Covers(i, request))
             ? MediaAskOutcome.OnItsWay
             : await StartAsync(request, IsAdministrator(userId), cancellationToken).ConfigureAwait(false);
         var isOnItsWay = outcome == MediaAskOutcome.OnItsWay;
@@ -648,7 +649,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
         }
 
         request.Quality = quality;
-        var outcome = await StartAsync(request, !isNew || IsAdministrator(userId), cancellationToken).ConfigureAwait(false);
+        var outcome = await StartAsync(request, !isNew || IsAdministrator(userId), cancellationToken, true).ConfigureAwait(false);
         if (isNew)
         {
             request.DateApproved = outcome == MediaAskOutcome.OnItsWay ? DateTime.UtcNow : null;
@@ -903,7 +904,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
     /// <summary>
     /// Has something downloaded, when nobody has to be asked and there is room for it.
     /// </summary>
-    private async Task<MediaAskOutcome> StartAsync(MediaRequest request, bool isAnswered, CancellationToken cancellationToken)
+    private async Task<MediaAskOutcome> StartAsync(MediaRequest request, bool isAnswered, CancellationToken cancellationToken, bool isChange = false)
     {
         var options = Options;
         if (options.NeedsApproval && !isAnswered)
@@ -919,7 +920,7 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
         }
 
         var wasInLibrary = _library.Find(request.Kind, request.ExternalId) is not null;
-        var change = await _downloader.GetAsync(request.Kind, request.ExternalId, SeasonNumbers.Parse(request.SeasonNumbers), request.WantsNewEpisodes, request.Quality, request.IsReplacement, cancellationToken).ConfigureAwait(false);
+        var change = await _downloader.GetAsync(request.Kind, request.ExternalId, SeasonNumbers.Parse(request.SeasonNumbers), request.WantsNewEpisodes, request.Quality, request.IsReplacement, isChange, cancellationToken).ConfigureAwait(false);
         _others.TryRemove((request.Kind, request.ExternalId), out _);
         _titles.TryRemove((request.Kind, request.ExternalId), out _);
         _logger.LogInformation("{Title} was asked for and is being looked for", request.Title);

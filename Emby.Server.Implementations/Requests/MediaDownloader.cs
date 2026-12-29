@@ -85,12 +85,12 @@ internal sealed class MediaDownloader : IDisposable
     }
 
     // Has it looked for and downloaded, also when the app knows it but was told not to care about it.
-    public async Task<MediaChange> GetAsync(MediaRequestKind kind, int externalId, IReadOnlyList<int>? seasons, bool wantsNewEpisodes, MediaQuality? quality, bool replacesFile, CancellationToken cancellationToken)
+    public async Task<MediaChange> GetAsync(MediaRequestKind kind, int externalId, IReadOnlyList<int>? seasons, bool wantsNewEpisodes, MediaQuality? quality, bool replacesFile, bool isChange, CancellationToken cancellationToken)
     {
         _activity.TryRemove(kind, out _);
         if (await GetKnownAsync(kind, externalId, cancellationToken).ConfigureAwait(false) is { } known)
         {
-            return await TurnOnAsync(kind, known, seasons, wantsNewEpisodes, quality, replacesFile, cancellationToken).ConfigureAwait(false);
+            return await TurnOnAsync(kind, known, seasons, wantsNewEpisodes, quality, replacesFile, isChange, cancellationToken).ConfigureAwait(false);
         }
 
         var app = AppFor(kind);
@@ -337,7 +337,7 @@ internal sealed class MediaDownloader : IDisposable
             ? ReadInt(record["movieId"]) == appId
             : ReadInt(record["seriesId"]) == appId && (seasons is null || seasons.Contains(ReadInt(record["seasonNumber"])));
 
-    private async Task<MediaChange> TurnOnAsync(MediaRequestKind kind, KnownMedia known, IReadOnlyList<int>? seasons, bool wantsNewEpisodes, MediaQuality? quality, bool replacesFile, CancellationToken cancellationToken)
+    private async Task<MediaChange> TurnOnAsync(MediaRequestKind kind, KnownMedia known, IReadOnlyList<int>? seasons, bool wantsNewEpisodes, MediaQuality? quality, bool replacesFile, bool isChange, CancellationToken cancellationToken)
     {
         var isMovie = kind == MediaRequestKind.Movie;
         if (isMovie && known.HasFile && !replacesFile)
@@ -345,7 +345,7 @@ internal sealed class MediaDownloader : IDisposable
             return new MediaChange(known.AppId, false, false, false, []);
         }
 
-        var profile = quality is { } wanted ? await Qualities.EnsureAsync(AppFor(kind), wanted, replacesFile, cancellationToken).ConfigureAwait(false) : null;
+        var profile = quality is { } wanted ? await Qualities.EnsureAsync(AppFor(kind), wanted, replacesFile || isChange, cancellationToken).ConfigureAwait(false) : null;
         var isOtherQuality = profile is not null && profile.Id != known.ProfileId;
         if (isOtherQuality)
         {

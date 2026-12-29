@@ -63,10 +63,10 @@ internal sealed class MediaQualities : IDisposable
     /// </summary>
     /// <param name="app">Radarr or Sonarr.</param>
     /// <param name="quality">The quality.</param>
-    /// <param name="replacesFiles">Whether files that are here have to be replaced. Only our own profiles are sure to do that.</param>
+    /// <param name="isStrict">Whether it has to be exactly this quality, and has to replace files that are here. Only our own profiles are sure to do that.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The profile.</returns>
-    public async Task<Profile> EnsureAsync(ConnectedAppKind app, MediaQuality quality, bool replacesFiles, CancellationToken cancellationToken)
+    public async Task<Profile> EnsureAsync(ConnectedAppKind app, MediaQuality quality, bool isStrict, CancellationToken cancellationToken)
     {
         await _createLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -74,7 +74,7 @@ internal sealed class MediaQualities : IDisposable
             var all = await GetProfilesAsync(app, cancellationToken).ConfigureAwait(false);
             var chosen = _apps.Options.Get(app).QualityProfileId;
             var name = GetName(quality);
-            if ((replacesFiles ? null : all.FirstOrDefault(i => i.Id == chosen && i.Quality == quality)) is { } theirs)
+            if ((isStrict ? null : all.FirstOrDefault(i => i.Id == chosen && i.Quality == quality)) is { } theirs)
             {
                 return theirs;
             }
