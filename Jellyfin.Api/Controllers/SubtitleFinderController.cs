@@ -55,9 +55,20 @@ public class SubtitleFinderController : BaseJellyfinApiController
     }
 
     /// <summary>
+    /// Gets every language subtitles can be searched in.
+    /// </summary>
+    /// <response code="200">Languages returned.</response>
+    /// <returns>The languages, or why there are none.</returns>
+    [HttpGet("/Subtitles/Languages")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public async Task<ActionResult<SubtitleLanguagesDto>> GetSubtitleLanguages()
+        => await _subtitleFinder.GetLanguagesAsync(HttpContext.RequestAborted).ConfigureAwait(false);
+
+    /// <summary>
     /// Searches for subtitles. Ask again while the state says it is still searching.
     /// </summary>
     /// <param name="itemId">The film or episode.</param>
+    /// <param name="language">The only language to look for, or nothing for those Bazarr looks for anyway.</param>
     /// <param name="isFresh">Whether to search again when there is a recent result.</param>
     /// <response code="200">Results returned.</response>
     /// <response code="404">Item not found.</response>
@@ -65,9 +76,12 @@ public class SubtitleFinderController : BaseJellyfinApiController
     [HttpGet("Search")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<ActionResult<SubtitleSearchDto>> SearchSubtitles([FromRoute, Required] Guid itemId, [FromQuery] bool isFresh = false)
+    public async Task<ActionResult<SubtitleSearchDto>> SearchSubtitles(
+        [FromRoute, Required] Guid itemId,
+        [FromQuery] string? language = null,
+        [FromQuery] bool isFresh = false)
         => GetVideo(itemId) is { } video
-            ? await _subtitleFinder.SearchAsync(video, isFresh, _maxWait, HttpContext.RequestAborted).ConfigureAwait(false)
+            ? await _subtitleFinder.SearchAsync(video, language, isFresh, _maxWait, HttpContext.RequestAborted).ConfigureAwait(false)
             : NotFound();
 
     /// <summary>

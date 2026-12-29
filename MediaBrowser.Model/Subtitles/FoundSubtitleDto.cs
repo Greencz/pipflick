@@ -11,6 +11,7 @@ namespace MediaBrowser.Model.Subtitles;
 /// <param name="Score">How well they match the file, in percent.</param>
 /// <param name="IsForced">Whether they only cover the foreign parts.</param>
 /// <param name="IsHearingImpaired">Whether they also describe sounds.</param>
+/// <param name="IsMachineTranslated">Whether a machine translated them.</param>
 public record FoundSubtitleDto(
     string Id,
     string Language,
@@ -19,4 +20,5 @@ public record FoundSubtitleDto(
     string? Uploader,
     int Score,
     bool IsForced,
-    bool IsHearingImpaired);
+    bool IsHearingImpaired,
+    bool IsMachineTranslated = false);

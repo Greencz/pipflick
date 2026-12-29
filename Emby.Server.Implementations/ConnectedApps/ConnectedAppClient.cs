@@ -54,7 +54,7 @@ internal sealed class ConnectedAppClient
     /// <param name="baseUrl">The address of the app, without a slash at the end.</param>
     /// <param name="path">The path and query, starting with a slash.</param>
     /// <param name="key">The key, or null to ask without one.</param>
-    /// <param name="body">The body to send as JSON.</param>
+    /// <param name="body">The body to send as JSON, or a <see cref="ConnectedAppForm"/>.</param>
     /// <param name="timeout">How long to wait.</param>
     /// <param name="maxBytes">How much to read.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
@@ -78,7 +78,11 @@ internal sealed class ConnectedAppClient
                     request.Headers.TryAddWithoutValidation("X-Api-Key", key);
                 }
 
-                if (body is not null)
+                if (body is ConnectedAppForm form)
+                {
+                    request.Content = new FormUrlEncodedContent(form.Fields);
+                }
+                else if (body is not null)
                 {
                     request.Content = JsonContent.Create(body, options: Json);
                 }

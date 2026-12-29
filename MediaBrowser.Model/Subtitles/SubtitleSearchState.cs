@@ -33,5 +33,10 @@ public enum SubtitleSearchState
     /// <summary>
     /// Bazarr did not answer or refused.
     /// </summary>
-    Failed = 5
+    Failed = 5,
+
+    /// <summary>
+    /// Bazarr does not know the wanted language.
+    /// </summary>
+    UnknownLanguage = 6
 }

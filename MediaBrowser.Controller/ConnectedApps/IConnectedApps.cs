@@ -54,7 +54,7 @@ public interface IConnectedApps
     /// <param name="kind">The app.</param>
     /// <param name="method">The method.</param>
     /// <param name="path">The path and query, starting with a slash.</param>
-    /// <param name="body">The body to send as JSON.</param>
+    /// <param name="body">The body to send as JSON, or a <see cref="ConnectedAppForm"/>.</param>
     /// <param name="timeout">How long to wait, 20 seconds when not given.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The answer, null when it is empty.</returns>
