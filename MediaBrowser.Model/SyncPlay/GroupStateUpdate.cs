@@ -1,3 +1,5 @@
+using System;
+
 namespace MediaBrowser.Model.SyncPlay
 {
     /// <summary>
@@ -27,5 +29,11 @@ namespace MediaBrowser.Model.SyncPlay
         /// </summary>
         /// <value>The reason of the state change.</value>
         public PlaybackRequestType Reason { get; }
+
+        /// <summary>
+        /// Gets the id of the user whose request changed the state, or null when it was nobody's.
+        /// </summary>
+        /// <value>The id of the user.</value>
+        public Guid? UserId { get; init; }
     }
 }

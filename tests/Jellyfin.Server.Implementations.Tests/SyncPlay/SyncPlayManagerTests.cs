@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Database.Implementations.Entities;
@@ -82,6 +84,22 @@ public class SyncPlayManagerTests
             await harness.WaitForState(harness.Session, info.GroupId, GroupStateType.Playing));
     }
 
+    [Fact]
+    public void Pause_TellsTheOthersWhoItWas()
+    {
+        var harness = new ManagerHarness();
+        var second = harness.CreateSession("session-2");
+        second.UserId = Guid.NewGuid();
+        var info = harness.Manager.NewGroup(harness.Session, new NewGroupRequest("group"), CancellationToken.None);
+        harness.Manager.JoinGroup(second, new JoinGroupRequest(info.GroupId), CancellationToken.None);
+        harness.Manager.HandleRequest(harness.Session, new PlayGroupRequest([Guid.NewGuid()], 0, 0), CancellationToken.None);
+
+        harness.Manager.HandleRequest(second, new PauseGroupRequest(), CancellationToken.None);
+
+        Assert.Contains(harness.States, i => i.Reason == PlaybackRequestType.Pause);
+        Assert.All(harness.States.Where(i => i.Reason == PlaybackRequestType.Pause), i => Assert.Equal(second.UserId, i.UserId));
+    }
+
     private sealed class ManagerHarness
     {
         private readonly Mock<ISessionManager> _sessionManager = new();
@@ -104,6 +122,7 @@ public class SyncPlayManagerTests
                 .Returns(Task.CompletedTask);
             _sessionManager
                 .Setup(m => m.SendSyncPlayGroupUpdate(It.IsAny<string>(), It.IsAny<GroupUpdate<GroupStateUpdate>>(), It.IsAny<CancellationToken>()))
+                .Callback((string _, GroupUpdate<GroupStateUpdate> update, CancellationToken _) => States.Add(update.Data))
                 .Returns(Task.CompletedTask);
 
             Manager = new SyncPlayManager(
@@ -117,6 +136,8 @@ public class SyncPlayManagerTests
 
             Session = CreateSession("session-1");
         }
+
+        public List<GroupStateUpdate> States { get; } = [];
 
         public SyncPlayManager Manager { get; }
 

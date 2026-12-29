@@ -50,7 +50,14 @@ public abstract class WatchGroupTestBase : SqliteDbTestFixture
         _notifications.Setup(m => m.Add(It.IsAny<NotificationDraft>())).Callback((NotificationDraft draft) => Told.Add(draft));
         _notifications
             .Setup(m => m.Withdraw(It.IsAny<string>(), It.IsAny<IReadOnlyCollection<Guid>?>(), It.IsAny<bool>()))
-            .Callback((string topic, IReadOnlyCollection<Guid>? _, bool _) => Withdrawn.Add(topic));
+            .Callback((string topic, IReadOnlyCollection<Guid>? users, bool isGone) =>
+            {
+                Withdrawn.Add(topic);
+                if (isGone)
+                {
+                    Gone.AddRange((users ?? []).Select(user => (topic, user)));
+                }
+            });
         Charade = AddFilm("Charade");
         Metropolis = AddFilm("Metropolis");
         Sintel = AddFilm("Sintel");
@@ -81,6 +88,11 @@ public abstract class WatchGroupTestBase : SqliteDbTestFixture
     protected List<NotificationDraft> Told { get; } = [];
 
     protected List<string> Withdrawn { get; } = [];
+
+    /// <summary>
+    /// Gets what does not even stay in the bell as read.
+    /// </summary>
+    protected List<(string Topic, Guid UserId)> Gone { get; } = [];
 
     protected List<(List<Guid> People, WatchTogetherUpdate Update)> Sent { get; } = [];
 

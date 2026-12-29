@@ -31,7 +31,23 @@ public class WatchPlanTests : WatchGroupTestBase
         Assert.Empty(plan.NotComing);
         Assert.All([Ben, Carl], user => Assert.Equal((NotificationEvent.PlanMade, NotificationKind.Plan, "Charade", Tonight), Describe(LastTold(user))));
         Assert.NotNull(await GetPlanAsync(Carl));
-        Assert.Contains(NotificationTopics.Group(group), Withdrawn);
+        Assert.Equal([(NotificationTopics.Group(group), Carl.Id)], Gone);
+    }
+
+    [Fact]
+    public async Task Plan_IsPartOfWhatAnInvitationSays()
+    {
+        var group = await MakeGroupAsync(Anna, Ben);
+        await PlanAsync(Anna, group, Tonight, Charade);
+        var code = (await Manager.CreateInvitationAsync(Anna.Id, group)).Invitation!.Code;
+
+        var plan = (await Manager.OpenInvitationAsync(Dora.Id, code)).Preview!.Group.Plan;
+        Assert.Equal(("Charade", Tonight), (plan!.Pick!.Name, plan.StartsAt));
+        Assert.Equal([Anna.Id], plan.Coming);
+
+        // The title is not for somebody who may not see the film
+        Hidden.Add((Dora.Id, Charade));
+        Assert.Null((await Manager.OpenInvitationAsync(Dora.Id, code)).Preview!.Group.Plan!.Pick);
     }
 
     [Fact]

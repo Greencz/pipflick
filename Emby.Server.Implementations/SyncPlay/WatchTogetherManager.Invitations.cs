@@ -144,9 +144,12 @@ public partial class WatchTogetherManager
                 return (WatchInvitationResult.NotValid, null);
             }
 
+            var dto = ToDto(group, userId);
+            // Whoever holds the code may know what the group plans, before they are in it
+            dto.Plan = ToPlanDto(group, userId);
             return (WatchInvitationResult.Ok, new WatchInvitationPreviewDto(
                 GetName(invitation.CreatedBy),
-                ToDto(group, userId),
+                dto,
                 CanWatch(group, userId),
                 DateTime.SpecifyKind(invitation.DateExpires, DateTimeKind.Utc)));
         }
@@ -210,6 +213,8 @@ public partial class WatchTogetherManager
                 .Include(i => i.Group!.Members)
                 .Include(i => i.Group!.Links)
                 .Include(i => i.Group!.Invitations)
+                .Include(i => i.Group!.Plan)
+                .ThenInclude(plan => plan!.Answers)
                 .AsSplitQuery()
                 .FirstOrDefaultAsync(i => i.CodeHash == hash)
                 .ConfigureAwait(false);

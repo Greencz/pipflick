@@ -277,10 +277,10 @@ public partial class WatchTogetherManager
         _notifications.Withdraw(NotificationTopics.Plan(group.Id), null, true);
         foreach (var member in group.Members)
         {
-            // Whoever is invited hears of the group and the plan in one message
+            // Whoever is invited hears of the group and the plan in one message, and the bell has one line about it
             if (!member.IsJoined)
             {
-                _notifications.Withdraw(NotificationTopics.Group(group.Id), [member.UserId]);
+                _notifications.Withdraw(NotificationTopics.Group(group.Id), [member.UserId], true);
             }
 
             TellPlan(group, plan, isNew ? NotificationEvent.PlanMade : NotificationEvent.PlanChanged, userId, member.UserId, knewIt.Contains(member.UserId) && startsAt - Now < _shortNotice);
