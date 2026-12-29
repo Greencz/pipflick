@@ -68,6 +68,14 @@ public sealed class WatchTogetherManagerTests : SqliteDbTestFixture
         (_live, _manager) = Start();
     }
 
+    private async Task<Guid[]> GetWaitedForAsync(Guid groupId)
+        => (await _manager.GetGroupsAsync(_anna.Id))
+            .Single(group => group.Id.Equals(groupId))
+            .Members
+            .Where(member => member.IsWaitedFor)
+            .Select(member => member.UserId)
+            .ToArray();
+
     [Fact]
     public async Task CreateGroup_WithTheSamePeopleAgain_FindsTheirGroup()
     {
@@ -220,6 +228,11 @@ public sealed class WatchTogetherManagerTests : SqliteDbTestFixture
         _live.HandleRequest(ben, new BufferGroupRequest(DateTime.UtcNow, 0, false, playlistItem), CancellationToken.None);
 
         Assert.Equal(!keepsPlaying, commands.Contains(SendCommandType.Pause));
+        Assert.Equal(keepsPlaying ? [] : [_ben.Id], await GetWaitedForAsync(group.Id));
+
+        // The connection of ben comes back, and the film goes on
+        _live.HandleRequest(ben, new ReadyGroupRequest(DateTime.UtcNow, 0, false, playlistItem), CancellationToken.None);
+        Assert.Empty(await GetWaitedForAsync(group.Id));
     }
 
     [Fact]

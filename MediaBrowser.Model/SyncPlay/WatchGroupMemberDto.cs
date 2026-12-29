@@ -31,4 +31,9 @@ public class WatchGroupMemberDto
     /// Gets or sets a value indicating whether the person is watching with the group right now.
     /// </summary>
     public bool IsConnected { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the others stand still until this person is ready.
+    /// </summary>
+    public bool IsWaitedFor { get; set; }
 }

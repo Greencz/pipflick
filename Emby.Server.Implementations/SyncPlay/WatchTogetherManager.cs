@@ -702,7 +702,8 @@ public class WatchTogetherManager : BackgroundService, IWatchTogetherManager
                     Name = GetName(member.UserId),
                     Color = member.Color,
                     IsJoined = member.IsJoined,
-                    IsConnected = live is not null && live.ConnectedUsers.Contains(member.UserId)
+                    IsConnected = live is not null && live.ConnectedUsers.Contains(member.UserId),
+                    IsWaitedFor = live is not null && live.WaitsFor.Contains(member.UserId)
                 })
                 .ToList()
         };

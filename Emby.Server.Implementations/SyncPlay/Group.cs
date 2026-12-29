@@ -454,7 +454,8 @@ namespace Emby.Server.Implementations.SyncPlay
                 isRoutine)
             {
                 QueueAddedBy = PlayQueue.GetPlaylist().Select(item => item.AddedBy ?? Guid.Empty).ToList(),
-                LeftOutSessions = _participants.Values.Where(member => !CanFollow(member)).Select(member => member.SessionId).ToList()
+                LeftOutSessions = _participants.Values.Where(member => !CanFollow(member)).Select(member => member.SessionId).ToList(),
+                WaitsFor = _state.Type == GroupStateType.Waiting ? _participants.Values.Where(IsWaitingFor).Select(member => member.UserId).ToHashSet() : []
             };
         }
 

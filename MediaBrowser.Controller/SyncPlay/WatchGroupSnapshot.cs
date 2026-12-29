@@ -33,4 +33,9 @@ public record WatchGroupSnapshot(
     /// Gets the ids of the sessions whose app can't play what the group watches now.
     /// </summary>
     public IReadOnlyList<string> LeftOutSessions { get; init; } = [];
+
+    /// <summary>
+    /// Gets the ids of the users the group stands still for right now.
+    /// </summary>
+    public IReadOnlySet<Guid> WaitsFor { get; init; } = new HashSet<Guid>();
 }
