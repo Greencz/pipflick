@@ -176,6 +176,12 @@ public partial class WatchTogetherManager
             {
                 context.WatchGroupSuggestions.RemoveRange(group.Suggestions);
                 _notifications.Withdraw(NotificationTopics.Choice(groupId), null, true);
+
+                // The winner plays, or it comes after the film. If it was kept for the plan, that has a title by now
+                if (group.Plan is { } plan && IsOpen(plan) && plan.StartsAt - Now <= RemindBefore)
+                {
+                    ForgetPlan(context, group);
+                }
             }
 
             return true;
@@ -234,6 +240,7 @@ public partial class WatchTogetherManager
     {
         var groups = context.WatchGroups
             .Include(group => group.Members)
+            .Include(group => group.Plan)
             .Include(group => group.Suggestions)
             .ThenInclude(suggestion => suggestion.Votes)
             .AsSplitQuery();

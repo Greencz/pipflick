@@ -544,13 +544,14 @@ public partial class WatchTogetherManager : BackgroundService, IWatchTogetherMan
             // An idle group has nothing to remember, what it watched before is still what it can continue
             if (!snapshot.IsIdle && snapshot.Queue.Count > 0)
             {
+                var isNew = snapshot.PlayingIndex >= 0 && snapshot.PlayingIndex < snapshot.Queue.Count && !group.Queue.Contains(snapshot.Queue[snapshot.PlayingIndex]);
                 group.Queue = snapshot.Queue.ToList();
                 group.QueueAddedBy = snapshot.QueueAddedBy.ToList();
                 group.PlayingIndex = Math.Max(snapshot.PlayingIndex, 0);
                 group.PositionTicks = snapshot.PositionTicks;
                 group.IsPlaying = snapshot.IsPlaying;
                 group.DateLastActivity = DateTime.UtcNow;
-                FinishPlan(context, group, snapshot.Queue);
+                FinishPlan(context, group, isNew);
                 await context.SaveChangesAsync().ConfigureAwait(false);
             }
 

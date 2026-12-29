@@ -316,9 +316,10 @@ public partial class WatchTogetherManager
     }
 
     /// <summary>
-    /// The plan is done as soon as the group watches what it planned.
+    /// The plan is done as soon as the group watches what it planned. Without a title that is what somebody starts
+    /// when it is time, but not what goes on from before or comes next by itself.
     /// </summary>
-    private void FinishPlan(JellyfinDbContext context, WatchGroup group, IReadOnlyList<Guid> queue)
+    private void FinishPlan(JellyfinDbContext context, WatchGroup group, bool isNew)
     {
         if (group.Plan is not { } plan || plan.StartsAt - Now > _earlyStart)
         {
@@ -326,8 +327,8 @@ public partial class WatchTogetherManager
         }
 
         var isIt = IsOpen(plan)
-            ? plan.StartsAt - Now <= RemindBefore
-            : queue.Any(id => plan.ItemId is { } planned
+            ? isNew && plan.StartsAt - Now <= RemindBefore
+            : group.Queue.Any(id => plan.ItemId is { } planned
                 ? id.Equals(planned) || (_libraryManager.GetItemById(id) is Episode episode && (episode.SeriesId.Equals(planned) || episode.SeasonId.Equals(planned)))
                 : group.Links.Any(link => link.Id.Equals(id) && link.Url == plan.Url));
         if (isIt)
@@ -338,8 +339,8 @@ public partial class WatchTogetherManager
 
     private void TellSoon(WatchGroup group, WatchPlan plan, List<Guid> told)
     {
-        var watching = _syncPlayManager.GetWatchGroup(group.Id)?.ConnectedUsers;
-        foreach (var userId in group.Members.Select(member => member.UserId).Where(id => GetAnswer(plan, id) != false && !told.Contains(id) && watching?.Contains(id) != true))
+        // Whoever watches with the group watches something else, or the plan would be done
+        foreach (var userId in group.Members.Select(member => member.UserId).Where(id => GetAnswer(plan, id) != false && !told.Contains(id)))
         {
             // Whoever said yes wants to know, also at night. The others still have their quiet hours
             TellPlan(group, plan, NotificationEvent.PlanSoon, null, userId, GetAnswer(plan, userId) == true);

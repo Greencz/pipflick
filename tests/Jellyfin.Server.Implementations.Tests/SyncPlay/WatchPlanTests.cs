@@ -258,6 +258,69 @@ public class WatchPlanTests : WatchGroupTestBase
     }
 
     [Fact]
+    public async Task OpenPlan_OutlivesWhatTheGroupWatchesBefore()
+    {
+        var group = await MakeGroupAsync(Anna, Ben);
+        await WatchAsync(group, 0, Metropolis, Sintel);
+        await PlanAsync(Anna, group, Clock.Now.UtcDateTime.AddMinutes(20), null);
+        Clock.Now += TimeSpan.FromMinutes(10);
+
+        // The same film goes on, then the next one from the queue
+        await WatchAsync(group, 0, Metropolis, Sintel);
+        await WatchAsync(group, 1, Metropolis, Sintel);
+        Assert.NotNull(await GetPlanAsync(Anna));
+
+        // Somebody starts something else: that is the evening
+        await WatchAsync(group, 0, Charade);
+        Assert.Null(await GetPlanAsync(Anna));
+    }
+
+    [Fact]
+    public async Task Reminder_ReachesWhoeverWatchesSomethingElseToo()
+    {
+        var group = await MakeGroupAsync(Anna, Ben);
+        await PlanAsync(Anna, group, Tonight, null);
+        await Manager.ConnectAsync(Session(Ben), group);
+        Told.Clear();
+
+        Clock.Now += TimeSpan.FromHours(8) - WatchTogetherManager.RemindBefore;
+        await Manager.RemindAsync();
+
+        Assert.Equal((NotificationEvent.PlanSoon, NotificationEvent.PlanSoon), (LastTold(Anna).Event, LastTold(Ben).Event));
+    }
+
+    [Theory]
+    [InlineData(10, false)]
+    [InlineData(300, true)]
+    public async Task PlayingTheWinnerOfAVote_EndsAnOpenPlanOnlyWhenItIsTime(int minutesBefore, bool isLeft)
+    {
+        var group = await MakeGroupAsync(Anna, Ben);
+        await PlanAsync(Anna, group, Clock.Now.UtcDateTime.AddMinutes(minutesBefore), null);
+        await Manager.SuggestAsync(Anna.Id, group, new WatchPickRequest(Charade));
+        await Manager.DecideAsync(Anna.Id, group, [(await Manager.GetSuggestionsAsync(Anna.Id, group))![0].Id]);
+
+        await Manager.FinishChoiceAsync(Anna.Id, group);
+
+        Assert.Equal(isLeft, await GetPlanAsync(Anna) is not null);
+    }
+
+    [Fact]
+    public async Task KeepingTheWinnerForThePlan_LeavesThePlan()
+    {
+        var group = await MakeGroupAsync(Anna, Ben);
+        var soon = Clock.Now.UtcDateTime.AddMinutes(10);
+        await PlanAsync(Anna, group, soon, null);
+        await Manager.SuggestAsync(Anna.Id, group, new WatchPickRequest(Charade));
+        await Manager.DecideAsync(Anna.Id, group, [(await Manager.GetSuggestionsAsync(Anna.Id, group))![0].Id]);
+
+        await PlanAsync(Anna, group, soon, Charade);
+        await Manager.FinishChoiceAsync(Anna.Id, group);
+
+        Assert.Equal("Charade", (await GetPlanAsync(Ben))!.Pick!.Name);
+        Assert.Empty((await Manager.GetSuggestionsAsync(Anna.Id, group))!);
+    }
+
+    [Fact]
     public async Task LastFriendLeaves_ThePlanIsCancelled()
     {
         var group = await MakeGroupAsync(Anna, Ben);
@@ -280,6 +343,9 @@ public class WatchPlanTests : WatchGroupTestBase
 
     private Task<WatchPlanResult> PlanAsync(User user, Guid group, DateTime when, Guid? film)
         => Manager.SetPlanAsync(user.Id, group, when, film is { } id ? new WatchPickRequest(id) : null);
+
+    private Task WatchAsync(Guid group, int index, params Guid[] queue)
+        => Manager.SaveAsync(new WatchGroupSnapshot(group, new HashSet<Guid> { Anna.Id }, queue, index, 0, true, false, true));
 
     private async Task<WatchPlanDto?> GetPlanAsync(User user) => (await Manager.GetGroupsAsync(user.Id)).Single().Plan;
 }
