@@ -13,6 +13,7 @@ using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using TMDbLib.Client;
 using TMDbLib.Objects.Discover;
+using TMDbLib.Objects.Find;
 using TMDbLib.Objects.General;
 using TMDbLib.Objects.Movies;
 using TMDbLib.Objects.Search;
@@ -31,6 +32,10 @@ public sealed class TmdbCatalog : IMediaCatalog, IDisposable
 
     // So that names nobody knows don't get between the others
     private const int FewVotes = 50;
+
+    // What is new or little known has only a few, and fewer than that say nothing
+    private const int VeryFewVotes = 10;
+    private const int MainActors = 6;
 
     // News, talk shows and soaps come every day, and nobody downloads them
     private static readonly int[] _dailyGenres = [10763, 10766, 10767];
@@ -70,7 +75,7 @@ public sealed class TmdbCatalog : IMediaCatalog, IDisposable
     }
 
     /// <inheritdoc />
-    public async Task<CatalogPage?> DiscoverAsync(MediaRequestKind kind, MediaDiscoverList list, int? genre, int page, string language, CancellationToken cancellationToken)
+    public async Task<CatalogPage?> DiscoverAsync(MediaRequestKind kind, MediaDiscoverList list, MediaDiscoverFilter filter, int page, string language, CancellationToken cancellationToken)
     {
         page = Math.Clamp(page, 1, LastPage);
         try
@@ -80,17 +85,35 @@ public sealed class TmdbCatalog : IMediaCatalog, IDisposable
                 _keepLists,
                 async () => await ReadGenresAsync(kind, language, cancellationToken).ConfigureAwait(false),
                 cancellationToken).ConfigureAwait(false);
-            if (genre is not null && genres.All(i => i.Id != genre))
+            if (genres.All(i => i.Id != filter.Genre))
             {
-                genre = null;
+                filter = filter with { Genre = null };
             }
 
             var (items, hasMore) = await KeepAsync(
-                FormattableString.Invariant($"{kind} {list} {genre} {page} {language}"),
+                FormattableString.Invariant($"{kind} {list} {filter} {page} {language}"),
                 _keepLists,
-                () => kind == MediaRequestKind.Movie ? ReadMoviesAsync(list, genre, page, language, cancellationToken) : ReadSeriesAsync(list, genre, page, language, cancellationToken),
+                () => kind == MediaRequestKind.Movie ? ReadMoviesAsync(list, filter, page, language, cancellationToken) : ReadSeriesAsync(list, filter, page, language, cancellationToken),
                 cancellationToken).ConfigureAwait(false);
             return new CatalogPage(items, hasMore, genres);
+        }
+        catch (Exception ex) when (IsSilence(ex, cancellationToken))
+        {
+            _logger.LogWarning("TMDB did not answer: {Problem}", ex.Message);
+            return null;
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<MediaAboutDto?> GetAboutAsync(MediaRequestKind kind, int externalId, string language, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await KeepAsync(
+                FormattableString.Invariant($"about {kind} {externalId} {language}"),
+                _keepLists,
+                () => kind == MediaRequestKind.Movie ? ReadMovieAsync(externalId, language, cancellationToken) : ReadShowAsync(externalId, language, cancellationToken),
+                cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (IsSilence(ex, cancellationToken))
         {
@@ -109,6 +132,42 @@ public sealed class TmdbCatalog : IMediaCatalog, IDisposable
             _client.Value.Dispose();
         }
     }
+
+    /// <summary>
+    /// Gets a rating that means something.
+    /// </summary>
+    /// <param name="average">What people think of it.</param>
+    /// <param name="votes">How many of them said so.</param>
+    /// <returns>The rating with one decimal place, or null when it is only the opinion of a few.</returns>
+    internal static double? GetRating(double? average, int votes)
+        => average is > 0 && votes >= VeryFewVotes ? Math.Round(average.Value, 1, MidpointRounding.AwayFromZero) : null;
+
+    /// <summary>
+    /// Finds the trailer among the videos of a film or series.
+    /// </summary>
+    /// <param name="videos">The videos.</param>
+    /// <returns>Its number at YouTube, or null.</returns>
+    internal static string? FindTrailer(IEnumerable<Video>? videos)
+        => (videos ?? [])
+            .Where(i => string.Equals(i.Site, "YouTube", StringComparison.OrdinalIgnoreCase) && IsVideoId(i.Key) && i.Type is "Trailer" or "Teaser")
+            .OrderBy(i => i.Type == "Trailer" ? 0 : 1)
+            .ThenBy(i => i.Official ? 0 : 1)
+            .FirstOrDefault()?.Key;
+
+    // It becomes part of an address
+    private static bool IsVideoId(string? key)
+        => key is { Length: 11 } && key.All(i => char.IsAsciiLetterOrDigit(i) || i is '-' or '_');
+
+    private static DateTime GetStart(int? year) => new(Math.Clamp(year ?? 1870, 1870, 2200), 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+    private static DateTime GetEnd(int? year, DateTime today)
+    {
+        var end = new DateTime(Math.Clamp(year ?? 2200, 1870, 2200), 12, 31, 0, 0, 0, DateTimeKind.Utc);
+        return end < today ? end : today;
+    }
+
+    private static IReadOnlyList<string> GetNames(IEnumerable<string?>? names, int most = int.MaxValue)
+        => (names ?? []).OfType<string>().Where(i => i.Length > 0).Distinct().Take(most).ToList();
 
     private static TMDbClient CreateClient()
     {
@@ -163,7 +222,7 @@ public sealed class TmdbCatalog : IMediaCatalog, IDisposable
             .ToList();
     }
 
-    private async Task<(IReadOnlyList<CatalogMedia> Items, bool HasMore)> ReadMoviesAsync(MediaDiscoverList list, int? genre, int page, string language, CancellationToken cancellationToken)
+    private async Task<(IReadOnlyList<CatalogMedia> Items, bool HasMore)> ReadMoviesAsync(MediaDiscoverList list, MediaDiscoverFilter filter, int page, string language, CancellationToken cancellationToken)
     {
         var today = DateTime.UtcNow.Date;
         var query = _client.Value.DiscoverMoviesAsync().IncludeAdultMovies(false).OrderBy(DiscoverMovieSortBy.PopularityDesc);
@@ -178,18 +237,41 @@ public sealed class TmdbCatalog : IMediaCatalog, IDisposable
             MediaDiscoverList.ComingSoon => query
                 .WherePrimaryReleaseDateIsAfter(today.AddDays(1))
                 .WherePrimaryReleaseDateIsBefore(today.AddDays(SoonDays)),
-            _ => query.WherePrimaryReleaseDateIsBefore(today).WhereVoteCountIsAtLeast(FewVotes)
+            _ => query
+                .WherePrimaryReleaseDateIsAfter(GetStart(filter.YearFrom))
+                .WherePrimaryReleaseDateIsBefore(GetEnd(filter.YearTo, today))
+                .WhereVoteCountIsAtLeast(FewVotes)
         };
-        if (genre is { } id)
+        if (filter.Genre is { } id)
         {
             query = query.IncludeWithAllOfGenre([id]);
         }
 
+        if (filter.MinutesFrom is { } least)
+        {
+            query = query.WhereRuntimeIsAtLeast(least);
+        }
+
+        if (filter.MinutesTo is { } most)
+        {
+            query = query.WhereRuntimeIsAtMost(most);
+        }
+
+        if (filter.Rating is { } rating)
+        {
+            query = query.WhereVoteAverageIsAtLeast(rating).WhereVoteCountIsAtLeast(list == MediaDiscoverList.Popular ? FewVotes : VeryFewVotes);
+        }
+
+        if (filter.OriginalLanguage is { } original)
+        {
+            query = query.WhereOriginalLanguageIs(original);
+        }
+
         var found = Require(await query.Query(language, page, cancellationToken).ConfigureAwait(false));
-        return ToPage(found.Results!.Select(i => new CatalogMedia(i.Id, i.Id, i.Title ?? string.Empty, i.Overview, GetPosterUrl(i.PosterPath), i.ReleaseDate)), page, found.TotalPages);
+        return ToPage(found.Results!.Select(i => new CatalogMedia(i.Id, i.Id, i.Title ?? string.Empty, i.Overview, GetPosterUrl(i.PosterPath), i.ReleaseDate, GetRating(i.VoteAverage, i.VoteCount))), page, found.TotalPages);
     }
 
-    private async Task<(IReadOnlyList<CatalogMedia> Items, bool HasMore)> ReadSeriesAsync(MediaDiscoverList list, int? genre, int page, string language, CancellationToken cancellationToken)
+    private async Task<(IReadOnlyList<CatalogMedia> Items, bool HasMore)> ReadSeriesAsync(MediaDiscoverList list, MediaDiscoverFilter filter, int page, string language, CancellationToken cancellationToken)
     {
         var today = DateTime.UtcNow.Date;
         var query = _client.Value.DiscoverTvShowsAsync().OrderBy(DiscoverTvShowSortBy.PopularityDesc).WhereGenresExclude(_dailyGenres);
@@ -197,11 +279,34 @@ public sealed class TmdbCatalog : IMediaCatalog, IDisposable
         {
             MediaDiscoverList.New => query.WhereFirstAirDateIsAfter(today.AddDays(-NewDays)).WhereFirstAirDateIsBefore(today),
             MediaDiscoverList.ComingSoon => query.WhereFirstAirDateIsAfter(today.AddDays(1)).WhereFirstAirDateIsBefore(today.AddDays(SoonDays)),
-            _ => query.WhereFirstAirDateIsBefore(today).WhereVoteCountIsAtLeast(FewVotes)
+            _ => query
+                .WhereFirstAirDateIsAfter(GetStart(filter.YearFrom))
+                .WhereFirstAirDateIsBefore(GetEnd(filter.YearTo, today))
+                .WhereVoteCountIsAtLeast(FewVotes)
         };
-        if (genre is { } id)
+        if (filter.Genre is { } id)
         {
             query = query.WhereGenresInclude([id]);
+        }
+
+        if (filter.MinutesFrom is { } least)
+        {
+            query = query.WhereRuntimeIsAtLeast(least);
+        }
+
+        if (filter.MinutesTo is { } most)
+        {
+            query = query.WhereRuntimeIsAtMost(most);
+        }
+
+        if (filter.Rating is { } rating)
+        {
+            query = query.WhereVoteAverageIsAtLeast(rating).WhereVoteCountIsAtLeast(list == MediaDiscoverList.Popular ? FewVotes : VeryFewVotes);
+        }
+
+        if (filter.OriginalLanguage is { } original)
+        {
+            query = query.WhereOriginalLanguageIs(original);
         }
 
         var found = Require(await query.Query(language, page, cancellationToken).ConfigureAwait(false));
@@ -211,9 +316,58 @@ public sealed class TmdbCatalog : IMediaCatalog, IDisposable
             numbers[place] = await GetTvdbIdAsync(found.Results[place].Id, token).ConfigureAwait(false);
         }).ConfigureAwait(false);
         var items = found.Results
-            .Select((i, place) => new CatalogMedia(numbers[place], i.Id, i.Name ?? string.Empty, i.Overview, GetPosterUrl(i.PosterPath), i.FirstAirDate))
+            .Select((i, place) => new CatalogMedia(numbers[place], i.Id, i.Name ?? string.Empty, i.Overview, GetPosterUrl(i.PosterPath), i.FirstAirDate, GetRating(i.VoteAverage, i.VoteCount)))
             .Where(i => i.ExternalId > 0);
         return ToPage(items, page, found.TotalPages);
+    }
+
+    private async Task<MediaAboutDto?> ReadMovieAsync(int tmdbId, string language, CancellationToken cancellationToken)
+    {
+        if (await _tmdb.GetMovieAsync(tmdbId, language, null, null, cancellationToken).ConfigureAwait(false) is not { } movie)
+        {
+            return null;
+        }
+
+        var trailer = FindTrailer(movie.Videos?.Results);
+        if (trailer is null && language != "en")
+        {
+            // Most films only have one in English
+            trailer = FindTrailer((await _tmdb.GetMovieAsync(tmdbId, "en", null, null, cancellationToken).ConfigureAwait(false))?.Videos?.Results);
+        }
+
+        return new MediaAboutDto(
+            GetNames(movie.Genres?.Select(i => i.Name)),
+            GetRating(movie.VoteAverage, movie.VoteCount),
+            movie.Runtime is > 0 ? movie.Runtime : null,
+            movie.OriginalLanguage,
+            GetNames(movie.Credits?.Crew?.Where(i => i.Job == "Director").Select(i => i.Name)),
+            GetNames(movie.Credits?.Cast?.OrderBy(i => i.Order).Select(i => i.Name), MainActors),
+            trailer);
+    }
+
+    private async Task<MediaAboutDto?> ReadShowAsync(int tvdbId, string language, CancellationToken cancellationToken)
+    {
+        var found = await _tmdb.FindByExternalIdAsync(tvdbId.ToString(CultureInfo.InvariantCulture), FindExternalSource.TvDb, language, null, cancellationToken).ConfigureAwait(false);
+        if (found?.TvResults?.FirstOrDefault()?.Id is not { } tmdbId
+            || await _tmdb.GetSeriesAsync(tmdbId, language, null, null, cancellationToken).ConfigureAwait(false) is not { } show)
+        {
+            return null;
+        }
+
+        var trailer = FindTrailer(show.Videos?.Results);
+        if (trailer is null && language != "en")
+        {
+            trailer = FindTrailer((await _tmdb.GetSeriesAsync(tmdbId, "en", null, null, cancellationToken).ConfigureAwait(false))?.Videos?.Results);
+        }
+
+        return new MediaAboutDto(
+            GetNames(show.Genres?.Select(i => i.Name)),
+            GetRating(show.VoteAverage, show.VoteCount),
+            show.EpisodeRunTime?.FirstOrDefault(i => i > 0) is > 0 and var minutes ? minutes : null,
+            show.OriginalLanguage,
+            GetNames(show.CreatedBy?.Select(i => i.Name)),
+            GetNames(show.Credits?.Cast?.OrderBy(i => i.Order).Select(i => i.Name), MainActors),
+            trailer);
     }
 
     // Sonarr knows series by their number at TheTVDB

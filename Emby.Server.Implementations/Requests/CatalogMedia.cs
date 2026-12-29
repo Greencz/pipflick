@@ -11,4 +11,5 @@ namespace Emby.Server.Implementations.Requests;
 /// <param name="Overview">What it is about.</param>
 /// <param name="PosterUrl">The address of the poster.</param>
 /// <param name="DateOut">When it came or comes out.</param>
-public sealed record CatalogMedia(int ExternalId, int TmdbId, string Title, string? Overview, string? PosterUrl, DateTime? DateOut);
+/// <param name="Rating">What people think of it, or null when too few of them said so.</param>
+public sealed record CatalogMedia(int ExternalId, int TmdbId, string Title, string? Overview, string? PosterUrl, DateTime? DateOut, double? Rating = null);

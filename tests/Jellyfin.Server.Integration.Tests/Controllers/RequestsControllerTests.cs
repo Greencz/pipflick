@@ -27,6 +27,7 @@ public sealed class RequestsControllerTests : IClassFixture<JellyfinApplicationF
         { "GET", "Requests/Movie/19" },
         { "GET", "Requests/Settings" },
         { "GET", "Requests/Discover?kind=Movie" },
+        { "GET", "Requests/About?kind=Movie&externalId=19" },
         { "GET", "Requests/Qualities?kind=Movie&externalId=19" },
         { "GET", $"Items/{Guid.NewGuid()}/Replacement" },
         { "POST", "Requests/Quality" },

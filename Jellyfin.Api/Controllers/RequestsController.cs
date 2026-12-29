@@ -62,6 +62,12 @@ public class RequestsController : BaseJellyfinApiController
     /// <param name="genre">The number of a genre, or nothing for all of them.</param>
     /// <param name="page">Which page, starting with 1.</param>
     /// <param name="language">The language of titles and descriptions, like "cs".</param>
+    /// <param name="yearFrom">The first year they may be from.</param>
+    /// <param name="yearTo">The last year they may be from.</param>
+    /// <param name="minutesFrom">How long a film or an episode is at least.</param>
+    /// <param name="minutesTo">How long a film or an episode is at most.</param>
+    /// <param name="rating">The rating they have at least.</param>
+    /// <param name="originalLanguage">The language they were made in, like "cs".</param>
     /// <response code="200">Page returned.</response>
     /// <returns>One page.</returns>
     [HttpGet("Discover")]
@@ -71,8 +77,39 @@ public class RequestsController : BaseJellyfinApiController
         [FromQuery] MediaDiscoverList list = MediaDiscoverList.Popular,
         [FromQuery] int? genre = null,
         [FromQuery, Range(1, 10)] int page = 1,
+        [FromQuery, MaxLength(10)] string? language = null,
+        [FromQuery, Range(1870, 2200)] int? yearFrom = null,
+        [FromQuery, Range(1870, 2200)] int? yearTo = null,
+        [FromQuery, Range(1, 1000)] int? minutesFrom = null,
+        [FromQuery, Range(1, 1000)] int? minutesTo = null,
+        [FromQuery, Range(1, 9)] int? rating = null,
+        [FromQuery, RegularExpression("^[a-z]{2}$")] string? originalLanguage = null)
+        => await _requests.DiscoverAsync(
+            User.GetUserId(),
+            kind,
+            list,
+            new MediaDiscoverFilter(genre, yearFrom, yearTo, minutesFrom, minutesTo, rating, originalLanguage),
+            page,
+            language,
+            HttpContext.RequestAborted).ConfigureAwait(false);
+
+    /// <summary>
+    /// Gets what helps to decide whether to watch a film or series.
+    /// </summary>
+    /// <param name="kind">Whether it is a film or a series.</param>
+    /// <param name="externalId">The number of a film at TMDB or of a series at TheTVDB.</param>
+    /// <param name="language">The language of the genres, like "cs".</param>
+    /// <response code="200">What is known.</response>
+    /// <response code="404">Nothing is known.</response>
+    /// <returns>Genres, rating, length, people and trailer.</returns>
+    [HttpGet("About")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<MediaAboutDto>> GetAbout(
+        [FromQuery, Required] MediaRequestKind kind,
+        [FromQuery, Required, Range(1, int.MaxValue)] int externalId,
         [FromQuery, MaxLength(10)] string? language = null)
-        => await _requests.DiscoverAsync(User.GetUserId(), kind, list, genre, page, language, HttpContext.RequestAborted).ConfigureAwait(false);
+        => await _requests.GetAboutAsync(kind, externalId, language, HttpContext.RequestAborted).ConfigureAwait(false) is { } about ? about : NotFound();
 
     /// <summary>
     /// Gets what a film is about that may not be here.

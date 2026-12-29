@@ -27,12 +27,22 @@ public interface IMediaRequests
     /// <param name="userId">Who is looking.</param>
     /// <param name="kind">Whether films or series are wanted.</param>
     /// <param name="list">Which of them.</param>
-    /// <param name="genre">The number of a genre, or null for all of them.</param>
+    /// <param name="filter">What they have to be like.</param>
     /// <param name="page">Which page, starting with 1.</param>
     /// <param name="language">The language of titles and descriptions, or null.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>One page.</returns>
-    Task<MediaDiscoverDto> DiscoverAsync(Guid userId, MediaRequestKind kind, MediaDiscoverList list, int? genre, int page, string? language, CancellationToken cancellationToken);
+    Task<MediaDiscoverDto> DiscoverAsync(Guid userId, MediaRequestKind kind, MediaDiscoverList list, MediaDiscoverFilter filter, int page, string? language, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Gets what helps to decide whether to watch something.
+    /// </summary>
+    /// <param name="kind">Whether it is a film or a series.</param>
+    /// <param name="externalId">The number at TMDB or TheTVDB.</param>
+    /// <param name="language">The language of the genres, or null.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>What is known, or null when that is nothing.</returns>
+    Task<MediaAboutDto?> GetAboutAsync(MediaRequestKind kind, int externalId, string? language, CancellationToken cancellationToken);
 
     /// <summary>
     /// Gets what a film or series is called and what it is about.

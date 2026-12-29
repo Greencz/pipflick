@@ -152,23 +152,21 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
     }
 
     /// <inheritdoc />
-    public async Task<MediaDiscoverDto> DiscoverAsync(Guid userId, MediaRequestKind kind, MediaDiscoverList list, int? genre, int page, string? language, CancellationToken cancellationToken)
+    public async Task<MediaDiscoverDto> DiscoverAsync(Guid userId, MediaRequestKind kind, MediaDiscoverList list, MediaDiscoverFilter filter, int page, string? language, CancellationToken cancellationToken)
     {
         if (!_downloader.IsSet(kind))
         {
             return new MediaDiscoverDto([], false, [], true);
         }
 
-        // Only the language and not the country, so that few different pages have to be kept
-        language = language is { Length: >= 2 } && char.IsAsciiLetter(language[0]) && char.IsAsciiLetter(language[1]) ? language[..2].ToLowerInvariant() : "en";
-        if (await _catalog.DiscoverAsync(kind, list, genre, page, language, cancellationToken).ConfigureAwait(false) is not { } found)
+        if (await _catalog.DiscoverAsync(kind, list, filter, page, GetLanguage(language), cancellationToken).ConfigureAwait(false) is not { } found)
         {
             return new MediaDiscoverDto([], false, [], false);
         }
 
         var all = found.Items
             .Select(i => (
-                Media: FoundMedia.Of(kind, i.ExternalId, i.Title) with { Year = i.DateOut?.Year, Overview = string.IsNullOrWhiteSpace(i.Overview) ? null : i.Overview, PosterUrl = i.PosterUrl },
+                Media: FoundMedia.Of(kind, i.ExternalId, i.Title) with { Year = i.DateOut?.Year, Overview = string.IsNullOrWhiteSpace(i.Overview) ? null : i.Overview, PosterUrl = i.PosterUrl, Rating = i.Rating },
                 i.DateOut))
             .ToList();
         var here = _library.Find(all.Select(i => i.Media).ToList());
@@ -179,6 +177,10 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
             .ToList();
         return new MediaDiscoverDto(items, found.HasMore, found.Genres, true);
     }
+
+    /// <inheritdoc />
+    public Task<MediaAboutDto?> GetAboutAsync(MediaRequestKind kind, int externalId, string? language, CancellationToken cancellationToken)
+        => _catalog.GetAboutAsync(kind, externalId, GetLanguage(language), cancellationToken);
 
     /// <inheritdoc />
     public async Task<MediaTitleDto?> FindAsync(MediaRequestKind kind, int externalId, CancellationToken cancellationToken)
@@ -899,6 +901,10 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
     /// </summary>
     private static bool Covers(MediaRequest request, MediaRequest other)
         => SeasonNumbers.Covers(request.SeasonNumbers, other.SeasonNumbers) && (request.WantsNewEpisodes || !other.WantsNewEpisodes);
+
+    // Only the language and not the country, so that few different pages have to be kept
+    private static string GetLanguage(string? language)
+        => language is { Length: >= 2 } && char.IsAsciiLetter(language[0]) && char.IsAsciiLetter(language[1]) ? language[..2].ToLowerInvariant() : "en";
 
     private static bool IsMatch(string title, string term)
         => CultureInfo.InvariantCulture.CompareInfo.Compare(title, term, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace | CompareOptions.IgnoreSymbols) == 0;

@@ -54,6 +54,7 @@ internal sealed record Wishes(
             shown.Select(i => Names.GetValueOrDefault(i.UserId) ?? string.Empty).Where(i => i.Length > 0).Distinct().Order(StringComparer.CurrentCultureIgnoreCase).ToList(),
             isComing && Progress[media.Kind].TryGetValue(media.ExternalId, out var percent) ? percent : null,
             dateOut,
-            mine is null ? MediaRequestProblem.None : GetProblem(mine));
+            mine is null ? MediaRequestProblem.None : GetProblem(mine),
+            media.Rating);
     }
 }

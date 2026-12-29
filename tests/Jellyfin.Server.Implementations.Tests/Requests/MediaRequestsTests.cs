@@ -631,23 +631,25 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
     public async Task Discover_MarksWhatIsKnown()
     {
         var soon = DateTime.UtcNow.AddDays(30);
+        var filter = new MediaDiscoverFilter(18, YearFrom: 1920, Rating: 7);
         _catalog
-            .Setup(m => m.DiscoverAsync(MediaRequestKind.Movie, MediaDiscoverList.Popular, 18, 2, "cs", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new CatalogPage([new CatalogMedia(Film, Film, "Metropolis", " ", "https://image.tmdb.org/a.jpg", new DateTime(1927, 1, 10)), new CatalogMedia(2, 2, "Soon", "Text", null, soon)], true, [new MediaGenreDto(18, "Drama")]));
+            .Setup(m => m.DiscoverAsync(MediaRequestKind.Movie, MediaDiscoverList.Popular, filter, 2, "cs", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CatalogPage([new CatalogMedia(Film, Film, "Metropolis", " ", "https://image.tmdb.org/a.jpg", new DateTime(1927, 1, 10), 8.1), new CatalogMedia(2, 2, "Soon", "Text", null, soon)], true, [new MediaGenreDto(18, "Drama")]));
         _friendsOfBen.Add(_anna.Id);
         await AskAsync(_anna);
 
-        var page = await _requests.DiscoverAsync(_ben.Id, MediaRequestKind.Movie, MediaDiscoverList.Popular, 18, 2, "cs-CZ", CancellationToken.None);
+        var page = await _requests.DiscoverAsync(_ben.Id, MediaRequestKind.Movie, MediaDiscoverList.Popular, filter, 2, "cs-CZ", CancellationToken.None);
         Assert.True(page is { HasMore: true, IsAnswering: true });
         Assert.Equal([(Film, 1927, true, "anna", null), (2, soon.Year, false, string.Empty, soon)], page.Items.Select(i => (i.ExternalId, i.Year!.Value, i.IsComing, string.Join(',', i.AskedBy), i.DateOut)));
         Assert.Null(page.Items[0].Overview);
+        Assert.Equal([8.1, null], page.Items.Select(i => i.Rating));
 
         AddFilmToLibrary();
-        page = await _requests.DiscoverAsync(_ben.Id, MediaRequestKind.Movie, MediaDiscoverList.Popular, 18, 2, "cs", CancellationToken.None);
+        page = await _requests.DiscoverAsync(_ben.Id, MediaRequestKind.Movie, MediaDiscoverList.Popular, filter, 2, "cs", CancellationToken.None);
         Assert.Equal(2, Assert.Single(page.Items).ExternalId);
 
         // Nothing is shown when TMDB is silent, and it says so
-        page = await _requests.DiscoverAsync(_ben.Id, MediaRequestKind.Movie, MediaDiscoverList.New, null, 1, "?", CancellationToken.None);
+        page = await _requests.DiscoverAsync(_ben.Id, MediaRequestKind.Movie, MediaDiscoverList.New, new(), 1, "?", CancellationToken.None);
         Assert.False(page.IsAnswering);
         Assert.Empty(page.Items);
     }
