@@ -540,6 +540,45 @@ public sealed class MediaRequestsTests : SqliteDbTestFixture
     }
 
     [Fact]
+    public async Task Series_TellsOfEachWholeSeason_WhileTheNextOneDownloads()
+    {
+        await AskShowAsync(_anna, 1, 2);
+        _apps.AddEpisodes();
+        _apps.Download(1, _apps.Series[0]["id"]!.GetValue<int>(), 2);
+        AddShowToLibrary((1, 1), (1, 2));
+        _apps.SetFiles(1, 1, 2);
+        _news.Clear();
+        await LookAgainAsync();
+        Assert.Empty(_news);
+
+        AddShowToLibrary((1, 1), (1, 2), (1, 3));
+        _apps.SetFiles(1, 3);
+        await LookAgainAsync();
+        Assert.Equal((MediaRequestNews.PartlyHere, 3, 6), (Assert.Single(_news).News, _news[0].EpisodesHere, _news[0].EpisodesWanted));
+
+        // The next season is not worth a word before it is whole
+        AddShowToLibrary((1, 1), (1, 2), (1, 3), (2, 1));
+        _apps.SetFiles(2, 1);
+        await LookAgainAsync();
+        Assert.Single(_news);
+    }
+
+    [Fact]
+    public async Task Series_TellsWhatIsHere_WhenTheRestIsStuck()
+    {
+        await AskShowAsync(_anna, 1);
+        _apps.AddEpisodes();
+        _apps.Download(1, _apps.Series[0]["id"]!.GetValue<int>(), 1, "warning", health: "warning", message: "The download is stalled");
+        AddShowToLibrary((1, 1), (1, 2));
+        _apps.SetFiles(1, 1, 2);
+        _news.Clear();
+        await LookAgainAsync();
+        Assert.Equal((2, 3), (Assert.Single(_news, i => i.News == MediaRequestNews.PartlyHere).EpisodesHere, _news.First(i => i.News == MediaRequestNews.PartlyHere).EpisodesWanted));
+        await LookAgainAsync();
+        Assert.Single(_news, i => i.News == MediaRequestNews.PartlyHere);
+    }
+
+    [Fact]
     public async Task Seasons_SayWhatIsHere()
     {
         AddShowToLibrary((1, 1), (1, 2), (1, 3), (2, 1));

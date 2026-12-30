@@ -1253,8 +1253,9 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
                     _library.Forget(title.Known.Folder);
                 }
 
-                // While more of it is coming in there is no need to report every single episode
-                if (here > request.EpisodesTold && status.Step is not (MediaRequestStep.Queued or MediaRequestStep.Downloading or MediaRequestStep.Importing) && files <= here)
+                // While more of it is coming in there is no need to report every single episode, but nobody has to wait for the last season or for what is stuck
+                var isMoving = status is { Step: MediaRequestStep.Queued or MediaRequestStep.Downloading or MediaRequestStep.Importing, Problem: MediaRequestProblem.None };
+                if (files <= here && (isMoving ? title.CountInWholeSeasons(request) : here) > request.EpisodesTold)
                 {
                     await UpdateAsync(request.Id, i =>
                     {
@@ -1747,5 +1748,12 @@ public sealed class MediaRequests : BackgroundService, IMediaRequests
             var wanted = Known?.GetWanted(SeasonNumbers.Parse(request.SeasonNumbers), request.WantsNewEpisodes) ?? [];
             return (wanted.Count(i => Library.Contains((i.Season, i.Number))), wanted.Count, wanted.Count(i => i.HasFile));
         }
+
+        // Counts the episodes of those seasons that are here from the first to the last one
+        public int CountInWholeSeasons(MediaRequest request)
+            => (Known?.GetWanted(SeasonNumbers.Parse(request.SeasonNumbers), request.WantsNewEpisodes) ?? [])
+                .GroupBy(i => i.Season)
+                .Where(season => season.All(i => Library.Contains((i.Season, i.Number))))
+                .Sum(season => season.Count());
     }
 }
