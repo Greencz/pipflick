@@ -142,7 +142,7 @@ public sealed class SavedLists : ISavedLists, IDisposable
             if (list.Items.All(i => !i.ItemId.Equals(itemId)))
             {
                 list.Items.Add(new SavedListItem { ListId = listId, ItemId = itemId, AddedBy = userId, DateAdded = DateTime.UtcNow });
-                news = GetNews(list, userId, saved.Name, member => _libraryManager.GetItemById<BaseItem>(itemId, member) is not null);
+                news = GetNews(list, userId, saved.Name, itemId, member => _libraryManager.GetItemById<BaseItem>(itemId, member) is not null);
             }
 
             return true;
@@ -182,7 +182,7 @@ public sealed class SavedLists : ISavedLists, IDisposable
                     AddedBy = userId,
                     DateAdded = DateTime.UtcNow
                 });
-                news = GetNews(list, userId, title.Title, _ => true);
+                news = GetNews(list, userId, title.Title, null, _ => true);
             }
 
             return true;
@@ -350,7 +350,7 @@ public sealed class SavedLists : ISavedLists, IDisposable
         }
     }
 
-    private static NotificationDraft GetNews(SavedList list, Guid userId, string? title, Func<Guid, bool> maySee)
+    private static NotificationDraft GetNews(SavedList list, Guid userId, string? title, Guid? pictureId, Func<Guid, bool> maySee)
         => new()
         {
             Kind = NotificationKind.List,
@@ -359,7 +359,7 @@ public sealed class SavedLists : ISavedLists, IDisposable
             Topic = NotificationTopics.List(list.Id),
             ActorId = userId,
             AddsUp = true,
-            Details = new NotificationDetails { Title = title, Place = list.Name, TargetId = list.Id }
+            Details = new NotificationDetails { Title = title, PictureId = pictureId, Place = list.Name, TargetId = list.Id }
         };
 
     private SavedListDto ToDto(SavedList list, Guid userId)

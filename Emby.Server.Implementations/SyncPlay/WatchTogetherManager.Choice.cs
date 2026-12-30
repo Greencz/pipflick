@@ -96,7 +96,7 @@ public partial class WatchTogetherManager
             Reopen(group);
             if (isFirst)
             {
-                TellChoiceStarted(group, userId, ToDto(suggestion, userId)?.Name);
+                TellChoiceStarted(group, userId, ToDto(suggestion, userId));
             }
 
             return WatchSuggestionResult.Ok;
@@ -313,7 +313,7 @@ public partial class WatchTogetherManager
             return result;
         });
 
-    private void TellChoiceStarted(WatchGroup group, Guid userId, string? title)
+    private void TellChoiceStarted(WatchGroup group, Guid userId, WatchPickDto? pick)
         => _notifications.Add(new NotificationDraft
         {
             Kind = NotificationKind.Group,
@@ -321,6 +321,6 @@ public partial class WatchTogetherManager
             UserIds = GetJoined(group).Select(member => member.UserId).ToList(),
             Topic = NotificationTopics.Choice(group.Id),
             ActorId = userId,
-            Details = new NotificationDetails { Title = title, Place = group.Name, TargetId = group.Id }
+            Details = new NotificationDetails { Title = pick?.Name, PictureId = pick?.ItemId, Place = group.Name, TargetId = group.Id }
         });
 }

@@ -34,6 +34,11 @@ public record NotificationDetails
     public Guid? ParentId { get; init; }
 
     /// <summary>
+    /// Gets whose picture belongs to it, when what it opens has none.
+    /// </summary>
+    public Guid? PictureId { get; init; }
+
+    /// <summary>
     /// Gets how many things it stands for.
     /// </summary>
     public int Count { get; init; } = 1;

@@ -6,6 +6,7 @@ using System.Threading.Channels;
 using System.Threading.Tasks;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Enums;
+using Jellyfin.Extensions;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Notifications;
@@ -218,6 +219,7 @@ public sealed class GroupStartWatcher : BackgroundService
                     Details = new NotificationDetails
                     {
                         Title = item is Episode episode ? $"{episode.SeriesName}: {episode.Name}" : item?.Name ?? link?.Title,
+                        PictureId = item is Episode { SeriesId: var seriesId } && !seriesId.IsEmpty() ? seriesId : item?.Id,
                         Place = group.Name,
                         TargetId = group.Id
                     }

@@ -30,6 +30,7 @@ public class WatchPlanTests : WatchGroupTestBase
         Assert.Equal([Anna.Id], plan.Coming);
         Assert.Empty(plan.NotComing);
         Assert.All([Ben, Carl], user => Assert.Equal((NotificationEvent.PlanMade, NotificationKind.Plan, "Charade", Tonight), Describe(LastTold(user))));
+        Assert.Equal(Charade, LastTold(Ben).Details.PictureId);
         Assert.NotNull(await GetPlanAsync(Carl));
         Assert.Equal([(NotificationTopics.Group(group), Carl.Id)], Gone);
     }

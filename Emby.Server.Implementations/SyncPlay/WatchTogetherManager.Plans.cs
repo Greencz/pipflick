@@ -360,7 +360,11 @@ public partial class WatchTogetherManager
         });
 
     private NotificationDetails Describe(WatchGroup group, WatchPlan plan, Guid userId)
-        => new() { Title = ToDto(plan, userId)?.Name, Place = group.Name, TargetId = group.Id, StartsAt = AsUtc(plan.StartsAt) };
+    {
+        // Null for whoever may not see it
+        var pick = ToDto(plan, userId);
+        return new() { Title = pick?.Name, PictureId = pick?.ItemId, Place = group.Name, TargetId = group.Id, StartsAt = AsUtc(plan.StartsAt) };
+    }
 
     private WatchPlanDto? ToPlanDto(WatchGroup group, Guid userId)
         => group.Plan is { } plan
