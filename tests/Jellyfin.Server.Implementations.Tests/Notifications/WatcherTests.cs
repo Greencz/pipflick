@@ -186,13 +186,21 @@ public sealed class WatcherTests : PushTestBase
     [InlineData(MediaRequestNews.Declined, null, NotificationKind.Request, NotificationEvent.RequestDeclined, "request:Movie:19")]
     [InlineData(MediaRequestNews.QualityChanged, "ben", NotificationKind.Request, NotificationEvent.RequestQualityChanged, "request:Movie:19")]
     [InlineData(MediaRequestNews.QualityChanged, null, NotificationKind.Request, NotificationEvent.RequestQualityChanged, "request:Movie:19")]
+    [InlineData(MediaRequestNews.PartlyHere, null, NotificationKind.Request, NotificationEvent.RequestPartlyHere, "partly:Movie:19")]
     [InlineData(MediaRequestNews.Here, null, NotificationKind.Request, NotificationEvent.RequestHere, "request:Movie:19")]
     public async Task Requests_GoWhereTheyBelong(MediaRequestNews news, string? askedBy, NotificationKind kind, NotificationEvent what, string topic)
     {
         await new MediaRequestNewsRecorder(_notifications.Object).OnEvent(News(news, askedBy));
         var draft = Assert.Single(_added);
         Assert.Equal((kind, what, topic, askedBy), (draft.Kind, draft.Event, draft.Topic, draft.Details.AskedBy));
-        Assert.Equal(news is MediaRequestNews.Declined or MediaRequestNews.Here ? ["asked:Movie:19"] : [], _withdrawn);
+        Assert.Equal(
+            news switch
+            {
+                MediaRequestNews.Here => ["asked:Movie:19", "partly:Movie:19"],
+                MediaRequestNews.Declined => ["asked:Movie:19"],
+                _ => []
+            },
+            _withdrawn);
     }
 
     [Fact]

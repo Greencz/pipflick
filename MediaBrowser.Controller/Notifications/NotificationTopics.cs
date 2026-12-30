@@ -83,6 +83,14 @@ public static class NotificationTopics
     public static string Request(MediaRequestKind kind, int externalId) => Name("request", kind, externalId);
 
     /// <summary>
+    /// The episodes that are here while the rest is on its way. What goes wrong with the rest must not hide them.
+    /// </summary>
+    /// <param name="kind">Whether it is a film or a series.</param>
+    /// <param name="externalId">Its number at TMDB or TheTVDB.</param>
+    /// <returns>The topic.</returns>
+    public static string PartlyHere(MediaRequestKind kind, int externalId) => Name("partly", kind, externalId);
+
+    /// <summary>
     /// The same for administrators, about what others asked for.
     /// </summary>
     /// <param name="kind">Whether it is a film or a series.</param>

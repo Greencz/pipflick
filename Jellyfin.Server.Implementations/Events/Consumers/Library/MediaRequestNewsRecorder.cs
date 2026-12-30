@@ -37,6 +37,11 @@ public class MediaRequestNewsRecorder : IEventConsumer<MediaRequestNewsEventArgs
             _notifications.Withdraw(asked);
         }
 
+        if (eventArgs.News == MediaRequestNews.Here)
+        {
+            _notifications.Withdraw(NotificationTopics.PartlyHere(eventArgs.Kind, eventArgs.ExternalId), eventArgs.UserIds);
+        }
+
         if (GetEvent(eventArgs.News) is not { } what)
         {
             return Task.CompletedTask;
@@ -76,6 +81,7 @@ public class MediaRequestNewsRecorder : IEventConsumer<MediaRequestNewsEventArgs
         {
             (MediaRequestNews.DiskFull, _) => NotificationTopics.Disk(eventArgs.Kind),
             (_, true) => NotificationTopics.Asked(eventArgs.Kind, eventArgs.ExternalId),
+            (MediaRequestNews.PartlyHere, _) => NotificationTopics.PartlyHere(eventArgs.Kind, eventArgs.ExternalId),
             _ => NotificationTopics.Request(eventArgs.Kind, eventArgs.ExternalId)
         };
 
