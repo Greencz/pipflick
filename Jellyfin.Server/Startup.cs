@@ -251,6 +251,7 @@ namespace Jellyfin.Server
                         FileProvider = new PhysicalFileProvider(_serverConfigurationManager.ApplicationPaths.WebPath),
                         RequestPath = "/web"
                     });
+                    var webCaching = new WebClientCaching(_serverConfigurationManager.ApplicationPaths.WebPath);
                     mainApp.UseStaticFiles(new StaticFileOptions
                     {
                         FileProvider = new PhysicalFileProvider(_serverConfigurationManager.ApplicationPaths.WebPath),
@@ -267,6 +268,11 @@ namespace Jellyfin.Server
                             if (Path.GetFileName(context.File.Name).Equals("serviceworker.js", StringComparison.Ordinal))
                             {
                                 context.Context.Response.Headers.CacheControl = new StringValues("no-store");
+                            }
+
+                            if (webCaching.IsForGood(context.File.Name, context.Context.Request.QueryString.Value))
+                            {
+                                context.Context.Response.Headers.CacheControl = new StringValues("public, max-age=31536000, immutable");
                             }
                         }
                     });
