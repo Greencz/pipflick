@@ -20,3 +20,9 @@ LABEL org.opencontainers.image.title="PipFlick" org.opencontainers.image.source=
 RUN rm -rf /jellyfin
 COPY --from=server /out /jellyfin
 COPY --from=web /web/dist /jellyfin/jellyfin-web
+# The Android app, which PipFlick gives to phones: https://github.com/Greencz/pipflick-android/releases
+# The folder first: ADD would make it with the rights of a file, and only root could look into it
+RUN mkdir /jellyfin/phone-app
+ARG PHONE_APP=https://github.com/Greencz/pipflick-android/releases/download/v1.13.0
+ADD --chmod=644 --checksum=sha256:200dd1d26a47bdf932cde51b4979771182bdaaec71181288646003243fed771a $PHONE_APP/PipFlick.apk /jellyfin/phone-app/PipFlick.apk
+ADD --chmod=644 --checksum=sha256:33c075df485275e961c32dc20d88d2815d69ee0e231dadbea2ab45bf080333c5 $PHONE_APP/app.json /jellyfin/phone-app/app.json

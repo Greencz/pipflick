@@ -14,14 +14,16 @@ using Microsoft.Extensions.Logging;
 namespace Jellyfin.Api.Controllers;
 
 /// <summary>
-/// Gives the Android app to people, who may not have an account yet. The app lies in the folder "phone-app" of the data of the
-/// server, next to "app.json", which says what it is. Without them this server has no app to give.
+/// Gives the Android app to people, who may not have an account yet. The app lies in a folder "phone-app", next to "app.json",
+/// which says what it is. The one in the data of the server comes first: somebody built it with a key of their own, and phones
+/// take no update that is signed with another one. Otherwise it is the one that came with the server, if there is one.
 /// </summary>
 public class PhoneAppController : BaseJellyfinApiController
 {
     private const string AppMediaType = "application/vnd.android.package-archive";
 
-    private readonly string _folder;
+    private readonly string _ownFolder;
+    private readonly string _includedFolder;
     private readonly ILogger<PhoneAppController> _logger;
 
     /// <summary>
@@ -31,7 +33,8 @@ public class PhoneAppController : BaseJellyfinApiController
     /// <param name="logger">Instance of the <see cref="ILogger{PhoneAppController}"/> interface.</param>
     public PhoneAppController(IServerApplicationPaths paths, ILogger<PhoneAppController> logger)
     {
-        _folder = Path.Combine(paths.ProgramDataPath, "phone-app");
+        _ownFolder = Path.Combine(paths.ProgramDataPath, "phone-app");
+        _includedFolder = Path.Combine(paths.ProgramSystemPath, "phone-app");
         _logger = logger;
     }
 
@@ -98,11 +101,14 @@ public class PhoneAppController : BaseJellyfinApiController
         return Content(JsonSerializer.Serialize(links), MediaTypeNames.Application.Json);
     }
 
-    private async Task<StoredApp?> ReadAsync()
+    private Task<StoredApp?> ReadAsync()
+        => ReadAsync(System.IO.File.Exists(Path.Combine(_ownFolder, "app.json")) ? _ownFolder : _includedFolder);
+
+    private async Task<StoredApp?> ReadAsync(string folder)
     {
         try
         {
-            var json = await System.IO.File.ReadAllTextAsync(Path.Combine(_folder, "app.json")).ConfigureAwait(false);
+            var json = await System.IO.File.ReadAllTextAsync(Path.Combine(folder, "app.json")).ConfigureAwait(false);
             var stored = JsonSerializer.Deserialize<StoredApp>(json);
             if (stored is null)
             {
@@ -110,7 +116,7 @@ public class PhoneAppController : BaseJellyfinApiController
             }
 
             // Only a name, so that it never leads out of the folder
-            stored.File = Path.Combine(_folder, Path.GetFileName(stored.File));
+            stored.File = Path.Combine(folder, Path.GetFileName(stored.File));
             var info = new FileInfo(stored.File);
             if (info.Exists)
             {
@@ -120,7 +126,7 @@ public class PhoneAppController : BaseJellyfinApiController
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
-            // Most servers have none
+            // A server that was not installed as a package has none
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {

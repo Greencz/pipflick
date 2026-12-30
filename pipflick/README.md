@@ -112,6 +112,12 @@ At home `http://<address of the NAS>:8097` is enough. Browsers only allow messag
 
 The server makes the keys for these messages itself and keeps them in `push-keys` in its data folder. Don't give that file to anybody. Without it, or with a new one, everybody only has to open PipFlick once and the messages go on.
 
+## The Android app
+
+PipFlick brings its own app for phones. Open `/web/#/phone` at the address of your PipFlick: a phone gets a button to download it, and a computer shows a code for the phone. Nobody needs an account for that. When you update PipFlick, the phones hear about a newer app within a day.
+
+The same file is at [github.com/Greencz/pipflick-android](https://github.com/Greencz/pipflick-android/releases). If you built an app of your own, put it into the folder `phone-app` inside the data folder of PipFlick, and it is given out instead.
+
 ## Making it the only one
 
 1. Stop both containers. Turn off **Autostart** of Jellyfin on the Docker page, so that it does not come back when the NAS restarts.

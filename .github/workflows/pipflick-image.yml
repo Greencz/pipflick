@@ -72,6 +72,7 @@ jobs:
           done
           [ -n "$ok" ] || { docker logs --tail 80 try; exit 1; }
           curl -sf http://127.0.0.1:8096/web/ | grep -q '<title>PipFlick' || { echo 'The web app is missing'; exit 1; }
+          curl -sf http://127.0.0.1:8096/PhoneApp/File -o app.apk && unzip -tq app.apk || { echo 'The Android app is missing'; exit 1; }
       - name: Publish
         if: steps.version.outputs.built != 'true'
         run: |

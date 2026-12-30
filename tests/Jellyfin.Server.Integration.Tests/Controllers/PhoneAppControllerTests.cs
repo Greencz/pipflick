@@ -2,6 +2,7 @@ using System.IO;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using MediaBrowser.Controller;
 using Microsoft.Extensions.DependencyInjection;
@@ -61,11 +62,45 @@ public sealed class PhoneAppControllerTests : IClassFixture<JellyfinApplicationF
         await File.WriteAllTextAsync(Path.Combine(folder, "app.json"), "half of a fi", token);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/PhoneApp", token)).StatusCode);
 
-        Task Describe(string name)
+        Task Describe(string name) => DescribeAsync(folder, name, "1.2.0", token);
+    }
+
+    [Fact]
+    public async Task App_ThatCameWithTheServer_IsGivenUntilSomebodyBringsTheirOwn()
+    {
+        using var factory = new JellyfinApplicationFactory();
+        var client = factory.CreateClient();
+        var token = TestContext.Current.CancellationToken;
+        var paths = factory.Services.GetRequiredService<IServerApplicationPaths>();
+        var own = Path.Combine(paths.ProgramDataPath, "phone-app");
+        var included = Path.Combine(paths.ProgramSystemPath, "phone-app");
+        try
         {
-            var app = new { Version = "1.2.0", VersionCode = 1020099, Package = "test.app", Sha256 = "00", WhatsNew = new { cs = "Novinky" } };
-            var stored = JsonSerializer.Serialize(new { App = app, File = name, Certificates = new[] { "AA:BB" } });
-            return File.WriteAllTextAsync(Path.Combine(folder, "app.json"), stored, token);
+            Directory.CreateDirectory(included);
+            await File.WriteAllTextAsync(Path.Combine(included, "PipFlick.apk"), "included", token);
+            await DescribeAsync(included, "PipFlick.apk", "3.0.0", token);
+            Assert.Equal("3.0.0", await GetVersion());
+            Assert.Equal("included", await client.GetStringAsync("/PhoneApp/File", token));
+
+            // Also when it is older: phones that have it would refuse the other key
+            Directory.CreateDirectory(own);
+            await File.WriteAllTextAsync(Path.Combine(own, "app.apk"), "own", token);
+            await DescribeAsync(own, "app.apk", "1.2.0", token);
+            Assert.Equal("1.2.0", await GetVersion());
+            Assert.Equal("own", await client.GetStringAsync("/PhoneApp/File", token));
         }
+        finally
+        {
+            Directory.Delete(included, true);
+        }
+
+        async Task<string?> GetVersion() => (await client.GetFromJsonAsync<JsonElement>("/PhoneApp", token)).GetProperty("Version").GetString();
+    }
+
+    private static Task DescribeAsync(string folder, string name, string version, CancellationToken token)
+    {
+        var app = new { Version = version, VersionCode = 1020099, Package = "test.app", Sha256 = "00", WhatsNew = new { cs = "Novinky" } };
+        var stored = JsonSerializer.Serialize(new { App = app, File = name, Certificates = new[] { "AA:BB" } });
+        return File.WriteAllTextAsync(Path.Combine(folder, "app.json"), stored, token);
     }
 }
