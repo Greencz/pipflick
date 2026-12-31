@@ -8,9 +8,6 @@ on:
       ref:
         description: Branch, tag or commit of pipflick-web
         default: next
-  # Only until the app is on next
-  push:
-    branches: [lane/tv-xbox]
 
 concurrency:
   group: pipflick-xbox-${{ github.ref }}
@@ -31,7 +28,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Greencz/pipflick-web
-          ref: ${{ inputs.ref || 'lane/tv-xbox' }}
+          ref: ${{ inputs.ref || 'next' }}
           show-progress: false
           persist-credentials: false
 
