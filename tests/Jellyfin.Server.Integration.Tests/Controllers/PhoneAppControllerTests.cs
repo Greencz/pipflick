@@ -1,5 +1,6 @@
 using System.IO;
 using System.Net;
+using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading;
@@ -12,6 +13,7 @@ namespace Jellyfin.Server.Integration.Tests.Controllers;
 
 public sealed class PhoneAppControllerTests : IClassFixture<JellyfinApplicationFactory>
 {
+    private const string ShortAddress = "/app.apk";
     private const string Links = "/.well-known/assetlinks.json";
     private readonly JellyfinApplicationFactory _factory;
 
@@ -28,7 +30,7 @@ public sealed class PhoneAppControllerTests : IClassFixture<JellyfinApplicationF
         var token = TestContext.Current.CancellationToken;
         var folder = Path.Combine(_factory.Services.GetRequiredService<IServerApplicationPaths>().ProgramDataPath, "phone-app");
 
-        foreach (var path in new[] { "/PhoneApp", "/PhoneApp/File", Links })
+        foreach (var path in new[] { "/PhoneApp", "/PhoneApp/File", ShortAddress, Links })
         {
             Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(path, token)).StatusCode);
         }
@@ -47,6 +49,10 @@ public sealed class PhoneAppControllerTests : IClassFixture<JellyfinApplicationF
         Assert.Equal("application/vnd.android.package-archive", file.Content.Headers.ContentType?.MediaType);
         Assert.Equal("PipFlick-1.2.0.apk", file.Content.Headers.ContentDisposition?.FileName);
         Assert.Equal("an app", await file.Content.ReadAsStringAsync(token));
+
+        Assert.Equal("an app", await client.GetStringAsync(ShortAddress, token));
+        using var head = await client.SendAsync(new HttpRequestMessage(HttpMethod.Head, ShortAddress), token);
+        Assert.Equal(6, head.Content.Headers.ContentLength);
 
         using var links = await client.GetAsync(Links, token);
         Assert.Equal("application/json", links.Content.Headers.ContentType?.MediaType);

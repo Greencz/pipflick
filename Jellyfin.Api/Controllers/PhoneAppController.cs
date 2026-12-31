@@ -54,12 +54,14 @@ public class PhoneAppController : BaseJellyfinApiController
     }
 
     /// <summary>
-    /// Gets the file of the Android app.
+    /// Gets the file of the Android app. The short address is for people who type it with the remote control of a TV.
     /// </summary>
     /// <response code="200">The file returned.</response>
     /// <response code="404">This server has no app.</response>
     /// <returns>The file.</returns>
     [HttpGet("File")]
+    [HttpGet("/app.apk", Name = "GetPhoneAppByShortAddress", Order = 1)]
+    [HttpHead("/app.apk", Name = "HeadPhoneApp")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesFile(AppMediaType)]
