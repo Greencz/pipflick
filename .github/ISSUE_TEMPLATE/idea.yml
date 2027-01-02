@@ -1,0 +1,10 @@
+name: An idea
+description: Something PipFlick should be able to do
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to do?
+      description: Say what it would be good for, and how you do it today.
+    validations:
+      required: true
